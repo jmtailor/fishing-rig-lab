@@ -1,0 +1,63 @@
+name: Deploy marine gateway
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'gateway/**', '.github/workflows/deploy-gateway.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - name: Check secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 시크릿이 필요해요"; exit 1; fi
+      - name: Deploy
+        id: deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: gateway
+          secrets: |
+            DATA_GO_KR_KEY
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+      - name: Smoke test (수치항)
+        env:
+          URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          echo "Gateway URL: $URL"
+          echo "## 게이트웨이 주소: $URL" >> "$GITHUB_STEP_SUMMARY"
+          sleep 5
+          curl -s "$URL/v1" | tee -a "$GITHUB_STEP_SUMMARY"; echo
+          curl -s -H "X-App-Id: fishing-rig-lab" "$URL/v1/spot?lat=35.09991&lon=128.69702" > spot.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open("spot.json"))
+          def head(x, n=4): return x[:n] if isinstance(x, list) else x
+          out = {
+            "current": d["current"].get("error") or {"station": d["current"]["station"], "series": head(d["current"]["series"])},
+            "tide": d["tide"].get("error") or {"station": d["tide"]["station"], "extremes": d["tide"]["extremes"]},
+            "tidebed": d["tidebed"].get("error") or {"query": d["tidebed"]["query"], "series": head(d["tidebed"]["series"], 3)},
+            "weather": d["weather"].get("error") or {"grid": d["weather"]["grid"], "series": head(d["weather"]["series"], 3)},
+          }
+          print(json.dumps(out, ensure_ascii=False, indent=1))
+          PY

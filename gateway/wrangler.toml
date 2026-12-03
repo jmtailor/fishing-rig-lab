@@ -1,0 +1,10 @@
+name = "marine-gateway"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+# 이 게이트웨이를 쓰는 앱 ID 목록 (쉼표 구분). 새 앱을 붙일 때 여기에 추가
+ALLOWED_APPS = "fishing-rig-lab"
+
+# DATA_GO_KR_KEY 는 secret 으로 등록 (배포 워크플로가 GitHub 시크릿에서 넣음)
