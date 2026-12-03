@@ -1,0 +1,29 @@
+name: Build station list
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 18 1 1 *'   # 매년 1월 2일 03:17 KST (예보지점 연 1회 갱신 대응)
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install olefile==0.47
+      - name: Build stations.json
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python3 tools/build_stations.py
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gateway/src/stations.json
+          git diff --cached --quiet || (git commit -m "예보지점 목록 갱신 (자동)" && git push)
