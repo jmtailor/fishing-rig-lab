@@ -5,7 +5,7 @@
 - 공공데이터포털(기상청 단기예보, 국립해양조사원 TideBED·조류예보): DATA_GO_KR_KEY 가 있을 때만 호출
 결과: out/report.md (요약), out/raw/*.json (원본 응답)
 """
-import json, math, os, sys, urllib.parse, urllib.request
+import json, math, os, re, sys, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
@@ -128,24 +128,95 @@ else:
     except Exception:
         say(f"- 실패: HTTP {st} {mask_key(body[:300], KEY)}")
 
-    say("### 국립해양조사원 TideBED 예측 조위 (수치항 좌표)")
-    ops = [o.strip() for o in os.environ.get("TIDEBED_OPS", "").split(",") if o.strip()] or ["GetTidebedApiService"]
-    for op in ops:
-        q = urllib.parse.urlencode({"serviceKey": KEY, "lat": lat, "lot": lon, "reqDate": f"{datetime.now(KST):%Y%m%d}",
-                                    "min": 60, "numOfRows": 24, "pageNo": 1, "type": "json"}, safe="%")
-        st, body = get(f"https://apis.data.go.kr/1192136/tidebed/{op}?{q}", f"khoa_tidebed_{op}.json")
-        say(f"- 오퍼레이션 `{op}`: HTTP {st} → {mask_key(body[:300], KEY)}")
+    today = f"{datetime.now(KST):%Y%m%d}"
+    def khoa(path, extra, fname):
+        q = urllib.parse.urlencode({"serviceKey": KEY, "reqDate": today, "min": 60, "numOfRows": 48,
+                                    "pageNo": 1, "type": "json", **extra}, safe="%")
+        st, body = get(f"https://apis.data.go.kr/1192136/{path}?{q}", fname)
+        try:
+            j = json.loads(body); items = j["body"]["items"]["item"]
+            items = items if isinstance(items, list) else [items]
+            return st, j.get("header", {}), items
+        except Exception:
+            return st, mask_key(body[:300], KEY), None
 
-    obs = os.environ.get("CURRENT_OBS_CODE", "").strip()
-    cur_op = os.environ.get("CURRENT_OP", "").strip()
-    say("### 국립해양조사원 조류예보(시계열)")
-    if obs and cur_op:
-        q = urllib.parse.urlencode({"serviceKey": KEY, "obsCode": obs, "reqDate": f"{datetime.now(KST):%Y%m%d}",
-                                    "min": 60, "numOfRows": 24, "pageNo": 1, "type": "json"}, safe="%")
-        st, body = get(f"https://apis.data.go.kr/1192136/{cur_op}?{q}", "khoa_current.json")
-        say(f"- `{cur_op}` obsCode={obs}: HTTP {st} → {mask_key(body[:300], KEY)}")
+    say("### 국립해양조사원 TideBED 예측 조위 (수치항 좌표)")
+    st, hdr, items = khoa("tidebed/GetTidebedApiService", {"lat": lat, "lot": lon}, "khoa_tidebed.json")
+    if items:
+        say(f"- 성공: {len(items)}건. 첫 항목 키: {list(items[0].keys())}")
+        for it in items[:24:3]:
+            say(f"  - {json.dumps(it, ensure_ascii=False)[:220]}")
     else:
-        say("- 지점코드(CURRENT_OBS_CODE)와 오퍼레이션 경로(CURRENT_OP)는 활용가이드·Swagger에서 확인 후 입력 필요")
+        say(f"- 실패: HTTP {st} → {hdr}")
+
+    for title, path, envk, fname in [
+        ("조류예보(시계열)", "crntFcstTime/GetCrntFcstTimeApiService", "CURRENT_OBS_CODE", "khoa_current"),
+        ("조석예보(시계열)", "tideFcstTime/GetTideFcstTimeApiService", "TIDE_OBS_CODE", "khoa_tide"),
+    ]:
+        say(f"### 국립해양조사원 {title}")
+        codes = [c.strip() for c in os.environ.get(envk, "").split(",") if c.strip()]
+        if not codes:
+            say(f"- 지점코드({envk}) 미입력: 아래 '활용가이드 지점 후보'에서 골라 입력하면 호출해요"); continue
+        for code in codes:
+            st, hdr, items = khoa(path, {"obsCode": code}, f"{fname}_{code}.json")
+            if items:
+                say(f"- obsCode={code} 성공: {len(items)}건")
+                for it in items[:24:3]:
+                    say(f"  - {json.dumps(it, ensure_ascii=False)[:220]}")
+            else:
+                say(f"- obsCode={code} 실패: HTTP {st} → {hdr}")
+
+# ---------------------------------------------------------------- 활용가이드에서 지점 후보 찾기
+say("")
+say("## 3. 활용가이드 지점 후보 (진해·마산·가덕·거제·부산·통영 / 동해 주문진·속초·강릉)")
+try:
+    import olefile, struct, zlib
+    def hwp_text(data):
+        ole = olefile.OleFileIO(data)
+        hdr = ole.openstream("FileHeader").read()
+        compressed = bool(struct.unpack_from("<I", hdr, 36)[0] & 1)
+        out = []
+        for st_name in sorted([e for e in ole.listdir() if e[0] == "BodyText"], key=lambda e: int(e[1][7:] or 0)):
+            raw = ole.openstream(st_name).read()
+            if compressed:
+                raw = zlib.decompress(raw, -15)
+            i = 0
+            while i + 4 <= len(raw):
+                h = struct.unpack_from("<I", raw, i)[0]; i += 4
+                tag, size = h & 0x3FF, (h >> 20) & 0xFFF
+                if size == 0xFFF:
+                    size = struct.unpack_from("<I", raw, i)[0]; i += 4
+                if tag == 67:
+                    txt = raw[i:i + size].decode("utf-16le", "ignore")
+                    out.append("".join(ch if ord(ch) >= 32 else " " for ch in txt).strip())
+                i += size
+        return "\n".join(x for x in out if x)
+    guides = {"조류예보": "FILE_000000003610995", "조석예보": "FILE_000000007758630", "TideBED": "FILE_000000003610999"}
+    kw = re.compile("진해|마산|가덕|거제|부산|통영|창원|주문진|속초|강릉|묵호")
+    for gname, fid in guides.items():
+        st, _ = 0, None
+        req = urllib.request.Request(f"https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId={fid}&fileDetailSn=1",
+                                     headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.data.go.kr/"})
+        try:
+            data = urllib.request.urlopen(req, timeout=60).read()
+        except Exception as e:
+            say(f"### {gname}: 가이드 다운로드 실패 {e!r}"); continue
+        with open(os.path.join(RAW, f"guide_{gname}.hwp"), "wb") as f:
+            f.write(data)
+        try:
+            text = hwp_text(data)
+        except Exception as e:
+            say(f"### {gname}: HWP 해석 실패 {e!r} (앞 8바이트 {data[:8]!r})"); continue
+        with open(os.path.join(RAW, f"guide_{gname}.txt"), "w", encoding="utf-8") as f:
+            f.write(text)
+        lines = text.split("\n")
+        hits = [(n, l) for n, l in enumerate(lines) if kw.search(l)]
+        say(f"### {gname} 가이드: 문단 {len(lines)}개, 후보 {len(hits)}개")
+        for n, l in hits[:40]:
+            ctx = " | ".join(x[:40] for x in lines[max(0, n - 1):n + 4])
+            say(f"- {ctx[:200]}")
+except ImportError:
+    say("- olefile 미설치로 건너뜀")
 
 with open(os.path.join(OUT, "report.md"), "w", encoding="utf-8") as f:
     f.write("\n".join(report) + "\n")
