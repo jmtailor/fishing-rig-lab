@@ -239,7 +239,7 @@ export default {
     const url = new URL(request.url);
     const allowed = (env.ALLOWED_APPS || '').split(',').map((s) => s.trim()).filter(Boolean);
     const app = request.headers.get('X-App-Id') || url.searchParams.get('app') || '';
-    if (url.pathname !== '/' && allowed.length && !allowed.includes(app)) {
+    if (!['/', '/v1'].includes(url.pathname) && allowed.length && !allowed.includes(app)) {
       return json({ error: '등록되지 않은 앱이에요 (X-App-Id)' }, 403);
     }
     try {
