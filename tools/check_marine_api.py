@@ -141,13 +141,30 @@ else:
             return st, mask_key(body[:300], KEY), None
 
     say("### 국립해양조사원 TideBED 예측 조위 (수치항 좌표)")
-    st, hdr, items = khoa("tidebed/GetTidebedApiService", {"lat": lat, "lot": lon}, "khoa_tidebed.json")
-    if items:
-        say(f"- 성공: {len(items)}건. 첫 항목 키: {list(items[0].keys())}")
-        for it in items[:24:3]:
-            say(f"  - {json.dumps(it, ensure_ascii=False)[:220]}")
-    else:
-        say(f"- 실패: HTTP {st} → {hdr}")
+    variants = [
+        ("기본", {"lat": lat, "lot": lon}),
+        ("소수 4자리", {"lat": round(lat, 4), "lot": round(lon, 4)}),
+        ("바다쪽 좌표", {"lat": 35.095, "lot": 128.705}),
+        ("min 생략", {"lat": lat, "lot": lon, "min": None}),
+        ("numOfRows 10", {"lat": lat, "lot": lon, "numOfRows": 10}),
+    ]
+    for vname, extra in variants:
+        ex = {k: v for k, v in extra.items() if v is not None}
+        if "min" in extra and extra["min"] is None:
+            q = urllib.parse.urlencode({"serviceKey": KEY, "reqDate": today, "numOfRows": 24, "pageNo": 1, "type": "json", **ex}, safe="%")
+            st, body = get(f"https://apis.data.go.kr/1192136/tidebed/GetTidebedApiService?{q}", "khoa_tidebed_nomin.json")
+            try:
+                j = json.loads(body); items = j["body"]["items"]["item"]; items = items if isinstance(items, list) else [items]; hdr = j.get("header")
+            except Exception:
+                items, hdr = None, mask_key(body[:300], KEY)
+        else:
+            st, hdr, items = khoa("tidebed/GetTidebedApiService", ex, f"khoa_tidebed_{len(vname)}.json")
+        if items:
+            say(f"- [{vname}] 성공: {len(items)}건. 키: {list(items[0].keys())}")
+            for it in items[:24:3]:
+                say(f"  - {json.dumps(it, ensure_ascii=False)[:260]}")
+            break
+        say(f"- [{vname}] 실패: HTTP {st} → {hdr}")
 
     for title, path, envk, fname in [
         ("조류예보(시계열)", "crntFcstTime/GetCrntFcstTimeApiService", "CURRENT_OBS_CODE", "khoa_current"),
