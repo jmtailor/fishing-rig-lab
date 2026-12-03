@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [ main ]
+    paths-ignore: [ 'tools/**', '.github/workflows/check-marine-api.yml', '**.md' ]
   workflow_dispatch:
 
 permissions:

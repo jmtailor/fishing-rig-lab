@@ -1,0 +1,43 @@
+name: Check marine APIs
+
+on:
+  workflow_dispatch:
+    inputs:
+      tidebed_ops:
+        description: 'TideBED 오퍼레이션 이름(쉼표로 여러 개)'
+        required: false
+        default: ''
+      current_op:
+        description: '조류예보 경로 (예: 서비스명/오퍼레이션)'
+        required: false
+        default: ''
+      current_obs_code:
+        description: '조류예보 지점코드'
+        required: false
+        default: ''
+  push:
+    branches: [ main ]
+    paths: [ 'tools/check_marine_api.py', '.github/workflows/check-marine-api.yml' ]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Call marine APIs
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          TIDEBED_OPS: ${{ github.event.inputs.tidebed_ops }}
+          CURRENT_OP: ${{ github.event.inputs.current_op }}
+          CURRENT_OBS_CODE: ${{ github.event.inputs.current_obs_code }}
+        run: python3 tools/check_marine_api.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marine-api-check
+          path: out/
