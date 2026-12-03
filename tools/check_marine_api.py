@@ -204,7 +204,20 @@ try:
         with open(os.path.join(RAW, f"guide_{gname}.hwp"), "wb") as f:
             f.write(data)
         try:
-            text = hwp_text(data)
+            if data[:2] == b"PK":  # HWPX(zip+xml)
+                import io, zipfile
+                z = zipfile.ZipFile(io.BytesIO(data))
+                secs = sorted(n for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n))
+                paras = []
+                for n in secs:
+                    xml = z.read(n).decode("utf-8", "ignore")
+                    for para in re.findall(r"<hp:p[ >].*?</hp:p>", xml, re.S):
+                        t = "".join(re.findall(r"<hp:t[^>]*>(.*?)</hp:t>", para, re.S))
+                        t = re.sub(r"<[^>]+>", "", t).strip()
+                        if t: paras.append(t)
+                text = "\n".join(paras)
+            else:
+                text = hwp_text(data)
         except Exception as e:
             say(f"### {gname}: HWP 해석 실패 {e!r} (앞 8바이트 {data[:8]!r})"); continue
         with open(os.path.join(RAW, f"guide_{gname}.txt"), "w", encoding="utf-8") as f:
