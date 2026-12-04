@@ -65,9 +65,9 @@ async function upstream(env, ctx, path, params, ttl) {
 
   let res;
   try {
-    res = await fetch(`${API}/${path}?serviceKey=${keyParam(env)}&${qs}`, { cf: { cacheTtl: 0 }, signal: AbortSignal.timeout(9000) });
+    res = await fetch(`${API}/${path}?serviceKey=${keyParam(env)}&${qs}`, { cf: { cacheTtl: 0 }, signal: AbortSignal.timeout(12000) });
   } catch (e) {
-    throw new HttpError(504, '상위 API 응답이 늦어요 (9초 초과)');
+    throw new HttpError(504, '상위 API 응답이 늦어요 (12초 초과)');
   }
   const text = await res.text();
   let data;
@@ -221,13 +221,14 @@ async function route(request, env, ctx) {
       // 조류 예보지점이 25km 넘게 떨어져 있으면(동해 등) 조류는 Open-Meteo 모델값을 대신 안내
       const curFar = !cur || cur.distanceKm > 25;
       const [current, tideData, tidebed, weather, model] = await Promise.all([
-        cur ? settle(getCurrent(env, ctx, cur.code, date)) : { error: '가까운 조류 지점 없음' },
+        !curFar ? settle(getCurrent(env, ctx, cur.code, date)) : { error: '25km 안에 조류 예보지점이 없어요', station: cur ? { code: cur.code, name: cur.name } : null },
         tide ? settle(getTide(env, ctx, tide.code, date)) : { error: '가까운 조석 지점 없음' },
         settle(getTidebed(env, ctx, lat, lon, date)),
         settle(getWeather(env, ctx, lat, lon)),
         settle(getOpenMeteo(ctx, lat, lon)),
       ]);
       if (current.station && cur) current.station.distanceKm = cur.distanceKm;
+      if (curFar) current.station = null;
       if (tideData.station && tide) tideData.station.distanceKm = tide.distanceKm;
       return json({
         spot: { lat, lon, date },

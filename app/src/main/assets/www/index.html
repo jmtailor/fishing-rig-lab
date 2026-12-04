@@ -430,7 +430,8 @@
         var ex = d.tide.extremes.map(function (e) { return (e.type === 'high' ? '만조 ' : '간조 ') + e.time.slice(11, 16); });
         tideTxt = ex.slice(0, 2).join(' · ') || '—'; tideSub = d.tide.station.name + ' ' + d.tide.station.distanceKm + 'km';
       }
-      var curSub = d.currentSource === 'model' ? '모델 추정 (가까운 조류 지점 없음)' : (d.current.station ? d.current.station.name + ' ' + d.current.station.distanceKm + 'km' : '');
+      var curLate = d.currentSource !== 'model' && d.current.error;
+      var curSub = d.currentSource === 'model' ? '모델 추정 (가까운 조류 지점 없음)' : curLate ? '조류 지점 응답 지연 · 모델값' : (d.current.station ? d.current.station.name + ' ' + d.current.station.distanceKm + 'km' : '');
       var saved = S.favs.some(function (f) { return Math.abs(S.spot.lat - f.lat) < 1e-4 && Math.abs(S.spot.lon - f.lon) < 1e-4; });
       html = '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h2>' + esc(spotTitle()) + '</h2><span class="tiny">' + esc(dateLabel()) + ' ' + S.hour + '–' + (S.hour + 3) + '시</span></div>' +
         '<div class="grid3">' +
@@ -438,6 +439,7 @@
         '<div class="stat"><span>물때</span><strong style="font-size:13px">' + esc(tideTxt) + '</strong><em>' + esc(tideSub) + '</em></div>' +
         '<div class="stat"><span>바람·파고</span><strong>' + (first.wind != null ? first.wind + 'm/s ' + dirName(first.windDeg) + '풍' : '—') + '</strong><em>파고 ' + (first.wave != null ? first.wave + 'm' : '—') + '</em></div>' +
         '</div>' +
+        (curLate ? '<button type="button" class="btn" data-date="' + S.date + '">조류 지점 데이터 다시 불러오기</button>' : '') +
         (saved ? '' : '<div style="display:flex;gap:8px"><input type="text" id="fav-name" placeholder="포인트 이름 (예: 수치항 방파제)" aria-label="즐겨찾기 이름" style="flex:1"><button type="button" class="btn" data-savefav="1">저장</button></div>') +
         '<p class="tiny" style="margin:0">출처: 국립해양조사원·기상청(공공데이터포털)' + (d.currentSource === 'model' ? ', Open-Meteo 모델' : '') + '. 시뮬레이션은 추정이에요.</p>';
     }
