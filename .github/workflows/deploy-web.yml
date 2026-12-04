@@ -1,0 +1,32 @@
+name: Deploy web (mobile beta)
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'app/src/main/assets/www/**', 'web/**', '.github/workflows/deploy-web.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy
+        id: deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: web
+      - name: Check
+        env:
+          URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          echo "Web URL: $URL"
+          echo "## 모바일 웹 주소: $URL" >> "$GITHUB_STEP_SUMMARY"
+          sleep 5
+          curl -s -o /dev/null -w "index %{http_code}\n" "$URL/"
+          curl -s -o /dev/null -w "leaflet %{http_code}\n" "$URL/vendor/leaflet/leaflet.js"

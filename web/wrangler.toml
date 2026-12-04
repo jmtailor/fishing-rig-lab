@@ -1,0 +1,8 @@
+# 모바일 웹 베타: 앱 화면(app/src/main/assets/www)을 그대로 정적 배포
+name = "fishing-rig-lab-web"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "../app/src/main/assets/www"
+not_found_handling = "single-page-application"
