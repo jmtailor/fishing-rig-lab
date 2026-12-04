@@ -22,8 +22,11 @@
     branch: { g: 26, k: 3.8 }, // 가지줄
     snap: { g: 60, k: 2.0 },
     hook: { g: 70, k: 2.6 },   // 바늘 + 미끼
-    sinker: { g: 900, k: 0.3 }
+    sinker: { g: 900, k: 0.3 },
+    bed: { g: 48, k: 3.0 }     // 봉돌 아래 가지줄: 바닥에 깔린다
   };
+  // 원줄이 당겨 세우는 봉돌 위 채비 각도 (바닥 기준, 육지쪽으로 기울어짐)
+  var PRE_DEG = 75, MAIN_DEG = 70;
 
   function World(spec) {
     // spec: { parts, line, bait, U, grade, scale, anchor }
@@ -64,7 +67,7 @@
     var sinkH = sp.sinker ? 1.2 + sp.sinker.ho / 25 : 2;
     this.sink = this.add(0, sinkH, 'sinker', true);
     this.sinkBase = { x: 0, y: sinkH };
-    var ang = 18 * Math.PI / 180, ux = -Math.cos(ang), uy = Math.sin(ang);
+    var ang = PRE_DEG * Math.PI / 180, ux = -Math.cos(ang), uy = Math.sin(ang);
 
     // 봉돌 위 부품을 봉돌에서 원줄 쪽으로 거꾸로 쌓는다
     var cur = this.sink, self = this;
@@ -88,17 +91,26 @@
         cur = nxt;
       }
     });
-    // 원줄: 화면 왼쪽 위 고정점까지 (약간 느슨하게)
+    // 봉돌 위 채비 꼭대기: 원줄 장력이 붙잡고 있다 (봉돌과 함께 움직이고 물살에 조금 흔들림)
+    this.top = cur !== this.sink ? cur : -1;
+    if (this.top >= 0) {
+      var tp = this.n[this.top];
+      var L = Math.hypot(tp.x - this.n[this.sink].x, tp.y - this.n[this.sink].y) * 0.995;
+      this.topOff = { x: ux * L, y: uy * L };
+      tp.inv = 0;
+    }
+    // 원줄: 꼭대기에서 위쪽 고정점까지 (약간 느슨하게)
     var start = this.n[cur];
-    var ax = start.x + ux * sp.mainLen, ay = start.y + uy * sp.mainLen;
+    var ma = MAIN_DEG * Math.PI / 180;
+    var ax = start.x - Math.cos(ma) * sp.mainLen, ay = start.y + Math.sin(ma) * sp.mainLen;
     this.anchor = this.add(ax, ay, mainKind, true);
     var d = Math.hypot(ax - start.x, ay - start.y);
     var m = Math.max(4, Math.round(d / 6)), prev = cur;
     for (var i = 1; i < m; i++) {
       var k = this.add(start.x + (ax - start.x) * i / m, start.y + (ay - start.y) * i / m, mainKind);
-      this.link(prev, k, d * 1.01 / m, 'main'); prev = k;
+      this.link(prev, k, d * 1.003 / m, 'main'); prev = k;
     }
-    this.link(prev, this.anchor, d * 1.01 / m, 'main');
+    this.link(prev, this.anchor, d * 1.003 / m, 'main');
 
     // 가지줄: 부착점에서 아래쪽으로 내린 상태에서 시작
     pendingBranches.forEach(function (b) {
@@ -110,11 +122,11 @@
     post.forEach(function (p, i) {
       var spread = 0.15 * i;
       if (p.kind === 'tail' || p.kind === 'trunk') {
-        var end = self.chain(self.sink, pdir, 0.1 + spread, p.len, SEG_BRANCH * 1.4, 'branch', 'branch', 'hook');
+        var end = self.chain(self.sink, pdir, -0.05 + spread * 0.3, p.len, SEG_BRANCH * 1.4, 'bed', 'branch', 'hook');
         self.hooks.push({ node: end, from: end - 1 });
         self.labels.push({ node: end, text: '가지줄 ' + p.len + 'cm', below: true, row: tailNo++ });
       } else if (p.kind === 'hook') {
-        var e2 = self.chain(self.sink, pdir, 0.3, 3, 1.5, 'branch', 'branch', 'hook');
+        var e2 = self.chain(self.sink, pdir, -0.05, 3, 1.5, 'bed', 'branch', 'hook');
         self.hooks.push({ node: e2, from: e2 - 1 });
       }
     });
@@ -145,6 +157,11 @@
       this.t += h;
       var sk = this.n[this.sink];
       sk.x = this.sinkBase.x + this.sinkerDrift(this.t); sk.y = this.sinkBase.y; sk.px = sk.x; sk.py = sk.y;
+      if (this.top >= 0) {
+        var tp = this.n[this.top], U = this.spec.U;
+        var sway = 0.05 * U * (1 + 0.25 * Math.sin(this.t * 1.3));
+        tp.x = sk.x + this.topOff.x + sway; tp.y = sk.y + this.topOff.y - Math.abs(sway) * 0.2; tp.px = tp.x; tp.py = tp.y;
+      }
       for (var i = 0; i < this.n.length; i++) {
         var p = this.n[i];
         if (!p.inv) continue;
@@ -211,9 +228,14 @@
     var dir = opts.U >= 0 ? 1 : -1;
     var drift = specs.some(function (sp) { return sp.grade === '밀림'; }) ? 24 : specs.some(function (sp) { return sp.grade === '주의'; }) ? 9 : 0;
     // 화면에 들어올 범위(cm): 채비 길이에 맞추고 밀림 방향으로 여유
-    var left = -(maxPre + 10) - (dir < 0 ? drift + (maxPost > 8 ? maxPost : 0) : 0);
+    var cosP = Math.cos(PRE_DEG * Math.PI / 180), sinP = Math.sin(PRE_DEG * Math.PI / 180);
+    var left = -(maxPre * cosP + 14) - (dir < 0 ? drift + (maxPost > 8 ? maxPost : 0) : 0);
     var right = 16 + (dir > 0 ? drift + maxPost : 0);
     if (right - left < 45) { var add = (45 - (right - left)) / 2; left -= add; right += add; }
+    // 세운 채비가 위로 잘리지 않게: 화면 높이에 맞춰 가로 범위를 넓힌다 (위쪽 글자 자리 64px 남김)
+    var W0 = this.cv.clientWidth || 350, bed0 = (this.cv.clientHeight || 230) - 34;
+    var needH = maxPre * sinP + 6, maxScale = (bed0 - 64) / Math.max(needH, 1);
+    if (W0 / (right - left) > maxScale) { var add2 = (W0 / maxScale - (right - left)) / 2; left -= add2; right += add2; }
     this.view = { left: left, right: right };
     var mainLen = 400;
     this.worlds = specs.map(function (sp) { sp.U = opts.U; sp.mainLen = mainLen; var w = new World(sp); w.settle(300); return w; });
