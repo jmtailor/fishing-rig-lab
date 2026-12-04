@@ -186,8 +186,12 @@
       <div class="simfoot"><span id="sim-v">유속 —</span><span id="sim-w">파고 —</span><span id="sim-r">밀림 비율 —</span></div>
     </section>
     <section class="card" style="padding:0;overflow:hidden">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;padding:10px 12px 0"><h2 style="font-size:14px">채비 확대 · 바닥 근처</h2><span class="tiny" id="zoom-scale"></span></div>
-      <div id="sim-zoom"></div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;padding:10px 12px 6px"><h2 style="font-size:14px">채비 확대 · 물리 시뮬레이션</h2><span class="tiny" id="zoom-scale">바닥 근처</span></div>
+      <canvas id="sim-canvas" style="width:100%;height:230px;display:block" role="img" aria-label="채비 물리 시뮬레이션"></canvas>
+      <div style="padding:10px 12px;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--soft)">
+        <p class="sub">다른 봉돌과 비교 (지금 채비는 흐리게, 비교 채비는 진하게)</p>
+        <div class="opts wrap" id="cmp-chips"></div>
+      </div>
     </section>
     <div class="castrow">
       <button type="button" class="btn" data-cast="-22.5" aria-label="바다 방향 왼쪽으로 조정">↺</button>
@@ -209,22 +213,6 @@
     </section>
     <p class="tip" id="sim-tip"></p>
     <p class="tiny" style="margin:0" id="sim-src"></p>
-    <button type="button" class="cta" data-go="cmp" id="sim-cmp-btn">다른 봉돌과 비교하기</button>
-  </main>
-</section>
-
-<!-- 4 비교·현장 기록 -->
-<section class="screen" id="s-cmp">
-  <header>
-    <button type="button" class="back" data-back>← 시뮬레이션</button>
-    <div class="row"><h1 id="cmp-title"></h1><span class="tag">규칙 기반 추정</span></div>
-  </header>
-  <main>
-    <section class="card" style="display:flex;flex-direction:column;gap:8px">
-      <div class="cmp"><span style="text-align:left;color:var(--muted);font-size:12px">시간대</span><span id="cmp-a" style="color:var(--muted);font-size:12px"></span><span id="cmp-b" style="color:var(--muted);font-size:12px"></span></div>
-      <div id="cmp-rows"></div>
-      <p class="tip" id="cmp-tip" style="margin-top:4px"></p>
-    </section>
     <section class="card" style="display:flex;flex-direction:column;gap:10px">
       <h2>현장에서는 어땠나요?</h2>
       <p class="small" style="margin:0">기록이 쌓이면 이 포인트의 보정계수를 조정할 예정이에요</p>
@@ -232,21 +220,14 @@
         <button type="button" class="btn" data-mark="drift" style="min-height:52px;font-weight:700;color:var(--bad)">봉돌이 밀렸어요</button>
         <button type="button" class="btn" data-mark="stay" style="min-height:52px;font-weight:700;color:var(--good)">안 밀렸어요</button>
       </div>
-      <p class="saved" id="cmp-saved" hidden></p>
-    </section>
-    <section style="display:flex;flex-direction:column;gap:6px">
-      <p class="label">수치항 지난 기록</p>
-      <div class="card rec">
-        <div style="display:flex;justify-content:space-between"><strong>11/28 · 15분 비교</strong><span style="font-size:11px;font-weight:700;color:var(--good)">실측</span></div>
-        <span>3단 탐색채비 · 입질 5회 · 조과 3마리</span>
-        <span>자작 1단 바닥채비 · 입질 5회 · 조과 4마리</span>
-      </div>
+      <p class="saved" id="rec-saved" hidden></p>
     </section>
     <button type="button" class="cta dark" data-home>처음으로</button>
   </main>
 </section>
 
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="sim.js"></script>
 <script>
 (function () {
   'use strict';
@@ -261,17 +242,18 @@
     sinkerHo: ['15호', '20호', '25호', '30호'],
     shape: ['둥근형', '납작형'],
     leaderHo: ['2호', '3호', '4호'], leaderLen: ['20cm', '30cm', '40cm', '50cm'],
-    branchHo: ['2호', '3호'], branchLen: ['5cm', '10cm', '15cm'],
+    branchHo: ['2호', '3호'], branchLen: ['5cm', '10cm', '15cm'], tailLen: ['10cm', '20cm', '30cm', '50cm'],
     hookType: { '보리멸': ['6호', '8호', '10호'], '도다리': ['9호', '11호', '13호'], '붕장어·우럭': ['12호', '13호', '14호'], '감성돔': ['1호', '3호', '5호'] },
     cardHook: ['8호', '10호', '12호'],
     bait: ['청갯지렁이', '참갯지렁이', '크릴']
   };
-  var PART_NAME = { leader: '목줄', sinker: '봉돌', hook: '끝바늘' };
+  var PART_NAME = { leader: '목줄', sinker: '봉돌', hook: '끝바늘', tail: '가지줄(바늘 포함)' };
   var BRANCH_N = ['0', '1', '2', '3'];
   var uid = 0;
   function pid() { uid += 1; return 'p' + Date.now().toString(36) + uid; }
   function newPart(kind) {
     if (kind === 'leader') return { id: pid(), kind: 'leader', ho: '3호', len: '30cm', n: 0, bHo: '2호', bLen: '5cm' };
+    if (kind === 'tail') return { id: pid(), kind: 'tail', ho: '2호', len: '20cm' };
     return { id: pid(), kind: kind };
   }
   // 기본값: 사용자 자작 1단 (원줄 → 목줄 20cm, 가운데 가지줄 1개(5cm) → 봉돌 20호)
@@ -284,7 +266,18 @@
     };
   }
   function loadRig() {
-    try { var r = JSON.parse(localStorage.getItem(RIG_KEY)); if (r && r.self && r.self.parts && r.card) return r; } catch (e) {}
+    try {
+      var r = JSON.parse(localStorage.getItem(RIG_KEY));
+      if (r && r.self && r.self.parts && r.card) {
+        var seen = false;
+        r.self.parts = r.self.parts.map(function (q) {
+          if (q.kind === 'sinker') { seen = true; return q; }
+          if (seen && q.kind === 'leader') return { id: q.id, kind: 'tail', ho: q.ho || '2호', len: OPT.tailLen.indexOf(q.len) >= 0 ? q.len : '20cm' };
+          return q;
+        });
+        return r;
+      }
+    } catch (e) {}
     return defaultRig();
   }
   var REGIONS = {
@@ -319,7 +312,7 @@
     slot: 0, mark: null
   };
   function saveRig() { try { localStorage.setItem(RIG_KEY, JSON.stringify(S.rig)); } catch (e) {} }
-  var ROUTES = { main: 's-main', rig: 's-rig', sim: 's-sim', cmp: 's-cmp' };
+  var ROUTES = { main: 's-main', rig: 's-rig', sim: 's-sim' };
 
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function $(id) { return document.getElementById(id); }
@@ -515,7 +508,7 @@
   // 채비 → 계산에 쓰는 값
   function rigSpec(r) {
     var sk = r.type === 'card' ? r.card : r.self.sinker;
-    var hooks = r.type === 'card' ? 3 : r.self.parts.reduce(function (a, q) { return a + (q.kind === 'leader' ? Number(q.n) : q.kind === 'hook' ? 1 : 0); }, 0);
+    var hooks = r.type === 'card' ? 3 : r.self.parts.reduce(function (a, q) { return a + (q.kind === 'leader' ? Number(q.n) : q.kind === 'hook' || q.kind === 'tail' ? 1 : 0); }, 0);
     var lineF = { '나일론 3호': 0.9, '나일론 4호': 1.0, '나일론 5호': 1.12, '합사 1.5호+힘줄': 0.55, '합사 2호+힘줄': 0.62 }[r.line] || 1;
     return { sinkerHo: parseInt(sk.ho || sk.sinkerHo, 10), shape: sk.shape, hooks: hooks, lineF: lineF, bait: r.bait };
   }
@@ -538,11 +531,17 @@
     else sk.shape = '납작형';
     return r;
   }
+  function rigWith(r, cmp) {
+    var c = JSON.parse(JSON.stringify(r)), sk = c.type === 'card' ? c.card : c.self.sinker, key = c.type === 'card' ? 'sinkerHo' : 'ho';
+    if (cmp.ho) sk[key] = cmp.ho;
+    if (cmp.shape) sk.shape = cmp.shape;
+    return c;
+  }
   function rigName(r) { var sp = rigSpec(r); return sp.sinkerHo + '호' + (sp.shape === '납작형' ? ' 납작' : ''); }
   function rigSummary(r) {
     if (r.type === 'card') return '카드채비(3단) · 봉돌 ' + rigName(r);
     return '자작 · 원줄→' + r.self.parts.map(function (q) {
-      return q.kind === 'leader' ? '목줄' + q.len + (Number(q.n) ? '(가지' + q.n + ')' : '') : q.kind === 'sinker' ? '봉돌' : '끝바늘';
+      return q.kind === 'leader' ? '목줄' + q.len + (Number(q.n) ? '(가지' + q.n + ')' : '') : q.kind === 'sinker' ? '봉돌' : q.kind === 'tail' ? '가지줄' + q.len : '끝바늘';
     }).join('→');
   }
   function setPath(path, val) {
@@ -550,6 +549,14 @@
     for (var i = 0; i < ks.length - 1; i++) o = o[ks[i]];
     o[ks[ks.length - 1]] = val;
     if (path === 'self.hook.type') S.rig.self.hook.ho = OPT.hookType[val][1];
+  }
+  function partOrderProblem(ps) {
+    var si = ps.map(function (q) { return q.kind; }).indexOf('sinker');
+    for (var i = 0; i < ps.length; i++) {
+      if (ps[i].kind === 'leader' && i > si) return '목줄은 봉돌 위에만 둘 수 있어요. 봉돌 아래는 "가지줄(바늘 포함)"을 추가해 주세요.';
+      if (ps[i].kind === 'tail' && i < si) return '가지줄(바늘 포함)은 봉돌 아래에만 둘 수 있어요.';
+    }
+    return '';
   }
   function partById(id) { return S.rig.self.parts.filter(function (q) { return q.id === id; })[0]; }
 
@@ -628,6 +635,7 @@
     if (!ROUTES[r]) r = 'main';
     if (r !== 'main' && !S.data) { r = 'main'; history.replaceState(null, '', '#main'); }
     if (r !== 'sim' && compass.on) compassStop();
+    if (sim) { if (r === 'sim') { setTimeout(function () { simKey = ''; renderSim(); }, 30); } else sim.stop(); }
     Object.keys(ROUTES).forEach(function (k) { $(ROUTES[k]).classList.toggle('on', k === r); });
     window.scrollTo(0, 0);
     if (r === 'main' && map) setTimeout(function () { map.invalidateSize(); }, 50);
@@ -653,9 +661,21 @@
       S.favs.push(fv); S.spot.name = nm; saveFavs(); render();
     }
     else if (ds.path) { setPath(ds.path, ds.val); saveRig(); render(); }
-    else if (ds.move) { var o = S.rig.self.parts, i = o.indexOf(partById(ds.move)), j = i + Number(ds.dir); if (i >= 0 && j >= 0 && j < o.length) { var tmp = o[i]; o[i] = o[j]; o[j] = tmp; saveRig(); render(); } }
-    else if (ds.del) { S.rig.self.parts = S.rig.self.parts.filter(function (q) { return q.id !== ds.del; }); saveRig(); render(); }
-    else if (ds.add) { S.rig.self.parts.push(newPart(ds.add)); saveRig(); render(); }
+    else if (ds.move) {
+      var o = S.rig.self.parts, i = o.indexOf(partById(ds.move)), j = i + Number(ds.dir);
+      if (i >= 0 && j >= 0 && j < o.length) {
+        var tmp = o[i]; o[i] = o[j]; o[j] = tmp;
+        var msg = partOrderProblem(o);
+        if (msg) { o[j] = o[i]; o[i] = tmp; S.rigMsg = msg; } else { S.rigMsg = ''; saveRig(); }
+        render();
+      }
+    }
+    else if (ds.del) { S.rig.self.parts = S.rig.self.parts.filter(function (q) { return q.id !== ds.del; }); S.rigMsg = ''; saveRig(); render(); }
+    else if (ds.add) {
+      var ps = S.rig.self.parts, si = ps.map(function (q) { return q.kind; }).indexOf('sinker');
+      if (ds.add === 'leader') ps.splice(si, 0, newPart('leader')); else ps.push(newPart(ds.add));
+      S.rigMsg = ''; saveRig(); render();
+    }
     else if (ds.pf) { var pq = partById(ds.pf); if (pq) { pq[ds.field] = ds.field === 'n' ? Number(ds.val) : ds.val; saveRig(); render(); } }
     else if (ds.rigreset) { S.rig = defaultRig(); saveRig(); render(); }
     else if (ds.slot != null) { S.slot = +ds.slot; render(); }
@@ -663,6 +683,7 @@
     else if (ds.compass) { compassAction(ds.compass); }
     else if (ds.gps) { locateMe(); }
     else if (ds.mark) { S.mark = ds.mark; render(); }
+    else if (ds.cmp != null) { S.cmp = ds.cmp ? JSON.parse(ds.cmp) : null; render(); }
   });
 
   // ---------- 그리기 ----------
@@ -684,6 +705,7 @@
           if (i < n) out.push({ kind: 'branch', len: bl, at: Math.round(segLen * (i + 1)), hook: sf.hook.type + ' ' + sf.hook.ho });
         }
       } else if (q.kind === 'sinker') out.push({ kind: 'sinker', ho: parseInt(sf.sinker.ho, 10), shape: sf.sinker.shape, joint: true });
+      else if (q.kind === 'tail') out.push({ kind: 'tail', len: parseInt(q.len, 10), ho: q.ho, joint: true, hook: sf.hook.type + ' ' + sf.hook.ho });
       else out.push({ kind: 'hook', joint: true, hook: sf.hook.type + ' ' + sf.hook.ho });
     });
     return out;
@@ -719,6 +741,11 @@
         y += 4 + 18;
       } else if (p.kind === 'hook') {
         out += hookPath(x, y + 2, 1, 1.05); y += 14;
+      } else if (p.kind === 'tail') {
+        var tl = Math.max(10, p.len * 0.9);
+        out += '<path d="M' + x + ' ' + y + 'L' + (x + tl * 0.5) + ' ' + (y + tl) + '" stroke="#0F2533" stroke-width="1.1" fill="none"/>' + hookPath(x + tl * 0.5, y + tl, 1, 0.9) +
+          '<text x="' + (x + tl * 0.5 + 8) + '" y="' + (y + tl / 2) + '" font-size="8.5" fill="#4A6170">' + p.len + 'cm</text>';
+        y += tl + 12;
       }
     });
     var H = Math.max(120, y + 8);
@@ -817,7 +844,9 @@
         else out.push([false, (i + 1) + '번 끝바늘 뒤에 ' + PART_NAME[ps[i + 1].kind] + '이(가) 이어져 있어요 (바늘 고리에 연결)']);
       }
     });
-    if (si >= 0 && si < ps.length - 1) out.push([true, '봉돌 아래 부품은 바닥을 따라 눕는 구성이에요']);
+    var tails = ps.filter(function (q) { return q.kind === 'tail'; });
+    if (tails.length >= 2 && tails.some(function (q) { return parseInt(q.len, 10) >= 30; })) out.push([false, '봉돌 아래 가지줄 ' + tails.length + '개 중 긴 줄이 있어 서로 감기기 쉬워요']);
+    else if (tails.length) out.push([true, '봉돌 아래 가지줄은 바닥을 따라 눕는 구성이에요']);
     if (r.line.indexOf('합사') === 0) out.push([true, '합사는 힘줄(쇼크리더) 연결 필수']);
     return out;
   }
@@ -842,7 +871,7 @@
         '<fieldset><legend>봉돌 모양</legend>' + chips('card.shape', OPT.shape, r.card.shape) + '</fieldset>' +
         '<fieldset><legend>카드채비 바늘 (시판 규격)</legend>' + chips('card.hook', OPT.cardHook, r.card.hook) + '</fieldset>';
     } else {
-      html += '<p class="label">원줄 다음 구성 (↑↓ 순서 변경 · 목줄과 끝바늘은 여러 개 추가 가능)</p>';
+      html += '<p class="label">원줄 다음 구성 (↑↓ 순서 변경 · 봉돌 위는 목줄, 봉돌 아래는 가지줄)</p>';
       sf.parts.forEach(function (q, i) {
         var body = '';
         if (q.kind === 'leader') {
@@ -853,6 +882,8 @@
               '<p class="sub">가지줄 호수</p>' + partChips(q.id, 'bHo', OPT.branchHo, q.bHo) + '<p class="sub">가지줄 길이</p>' + partChips(q.id, 'bLen', OPT.branchLen, q.bLen) : '');
         } else if (q.kind === 'sinker') {
           body = '<p class="sub">호수</p>' + chips('self.sinker.ho', OPT.sinkerHo, sf.sinker.ho) + '<p class="sub">모양</p>' + chips('self.sinker.shape', OPT.shape, sf.sinker.shape);
+        } else if (q.kind === 'tail') {
+          body = '<p class="sub">호수</p>' + partChips(q.id, 'ho', OPT.leaderHo, q.ho) + '<p class="sub">길이</p>' + partChips(q.id, 'len', OPT.tailLen, q.len) + '<p class="tiny" style="margin:0">봉돌 고리에 연결되고 끝에 바늘이 달려요</p>';
         } else {
           body = '<p class="tiny" style="margin:0">아래 "바늘 설정"을 따라가요</p>';
         }
@@ -863,7 +894,8 @@
           (q.kind === 'sinker' ? '' : '<button type="button" class="btn" data-del="' + q.id + '" aria-label="' + (i + 1) + '번 ' + PART_NAME[q.kind] + ' 삭제">삭제</button>') +
           '</div><div class="part-body">' + body + '</div></div>';
       });
-      html += '<div class="row2"><button type="button" class="btn" data-add="leader">+ 목줄 추가</button><button type="button" class="btn" data-add="hook">+ 끝바늘 추가</button></div>' +
+      html += (S.rigMsg ? '<p class="err">' + esc(S.rigMsg) + '</p>' : '') +
+        '<div class="opts wrap"><button type="button" class="btn" data-add="leader">+ 목줄 (봉돌 위)</button><button type="button" class="btn" data-add="tail">+ 가지줄·바늘 (봉돌 아래)</button><button type="button" class="btn" data-add="hook">+ 끝바늘</button></div>' +
         '<fieldset><legend>바늘 설정 (가지바늘·끝바늘 공통)</legend><p class="sub">종류</p>' + chips('self.hook.type', Object.keys(OPT.hookType), sf.hook.type) +
         '<p class="sub">호수</p>' + chips('self.hook.ho', OPT.hookType[sf.hook.type], sf.hook.ho) + '</fieldset>' +
         '<button type="button" class="btn" data-rigreset="1" style="align-self:flex-start">내 자작 1단으로 되돌리기</button>';
@@ -936,93 +968,26 @@
     return out + '</svg>';
   }
 
-  // 채비 확대: 바닥 근처 약 1.6m 구간을 cm 비율로. 왼쪽 위에서 원줄이 내려오고,
-  // 봉돌 앞(원줄 쪽) 부품은 원줄을 따라 비스듬히, 봉돌 뒤 부품은 바닥을 따라 눕는다.
-  // 가지줄·끝바늘은 앞뒤 조류 성분 방향으로 휘고, 유속이 클수록 더 눕고 더 흔들린다.
-  function zoomSvg(cur, cr) {
-    var W = 350, H = 210, bed = 172;
-    var parts = rigParts(S.rig);
-    var totalCm = parts.reduce(function (a, p) { return a + (p.len || 6); }, 0) + 20;
-    var PX = Math.max(1.6, Math.min(3.4, 240 / totalCm));   // 채비가 짧을수록 크게 확대
+  // ---------- 물리 시뮬레이터 연결 ----------
+  var sim = null, simKey = '';
+  function simSpec(rig, grade) {
+    var sp = rigSpec(rig);
+    return { parts: rigParts(rig), line: rig.line, bait: rig.bait, sinker: { ho: sp.sinkerHo, shape: sp.shape }, grade: grade || '안정' };
+  }
+  function updateSimCanvas(cur, cr, cmpRig, crC) {
+    if (!window.RigSim) return;
+    var cv = $('sim-canvas'); if (!cv) return;
+    if (!sim) sim = RigSim.create(cv);
     var has = cur.v != null && cur.deg != null;
     var along = has ? cur.v * Math.cos((cur.deg - S.castDeg) * Math.PI / 180) : 0;
-    var dirX = along >= 0 ? 1 : -1, aAbs = Math.abs(along);
-    var lean = Math.min(80, 12 + aAbs * 3.2);           // 가지줄이 수직에서 기우는 각도(°)
-    var sway = Math.min(14, 2 + aAbs * 0.5);            // 흔들림 각도(°)
-    var dur = Math.max(1.1, 3.2 - aAbs * 0.06).toFixed(2);
-    var si = -1; parts.forEach(function (p, i) { if (p.kind === 'sinker') si = i; });
-    var postLen = parts.slice(si + 1).reduce(function (a, p) { return a + (p.kind === 'trunk' ? p.len * PX : p.kind === 'hook' ? 14 : 0); }, 0);
-    var sinkX = si >= 0 && postLen > 0 ? (dirX > 0 ? Math.max(120, 300 - postLen) : Math.min(260, 60 + postLen + 40)) : 220, sinkY = bed - 10;
-    // 봉돌에서 원줄 쪽으로 올라가는 방향 (육지·위쪽), 조류가 육지쪽이면 더 눕는다
-    var upAng = (20 + (along < 0 ? Math.min(14, aAbs) : -Math.min(8, aAbs * 0.4))) * Math.PI / 180;
-    var ux = -Math.cos(upAng), uy = -Math.sin(upAng);
-    var out = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="채비 확대: ' + esc(rigSummary(S.rig)) + ', 조류에 ' + (has ? (dirX > 0 ? '바다쪽' : '육지쪽') + ' ' + r1(aAbs) + 'cm/s로 흐르는 모습' : '정보 없음') + '">';
-    out += '<rect width="' + W + '" height="' + H + '" fill="#D6E8EF"/><path d="M0 ' + bed + 'Q175 ' + (bed - 4) + ' ' + W + ' ' + (bed + 2) + 'V' + H + 'H0Z" fill="#CDBF9F"/>';
-    out += '<text x="8" y="16" font-size="10" fill="#4A6170">← 육지(원줄 쪽)</text><text x="' + (W - 8) + '" y="16" font-size="10" fill="#4A6170" text-anchor="end">바다 →</text>';
-    if (has && aAbs >= 0.5) {
-      [40, 70, 100].forEach(function (y, i) {
-        out += '<line x1="' + (20 + i * 12) + '" y1="' + y + '" x2="' + (W - 20) + '" y2="' + y + '" stroke="#3C7D99" stroke-opacity=".45" stroke-width="1.6" stroke-dasharray="10 22" style="animation:' + (dirX > 0 ? 'flowR' : 'flowL') + ' ' + Math.max(0.8, 7 - aAbs * 0.25).toFixed(2) + 's linear infinite"/>';
-      });
-      out += '<text x="' + (W / 2) + '" y="30" font-size="11" font-weight="700" fill="#1F5F86" text-anchor="middle">' + (dirX > 0 ? '바다쪽 →' : '← 육지쪽') + ' ' + r1(aAbs) + 'cm/s</text>';
-    }
-    // 가지줄·끝바늘: 부착점에서 조류 방향으로 기울어진 선 + 바늘 + 미끼, 흔들림
-    function dangler(x, y, lenCm, down, label) {
-      var L = Math.max(10, lenCm * PX), a = (down ? lean * 0.6 : lean) * Math.PI / 180;
-      var ex = x + dirX * Math.sin(a) * L, ey = y + Math.cos(a) * L * (down ? 1 : 0.9);
-      if (ey > bed - 4) ey = bed - 4;
-      var g = '<g>' + '<path d="M' + x + ' ' + y + 'Q' + ((x + ex) / 2 + dirX * 4) + ' ' + ((y + ey) / 2) + ' ' + ex + ' ' + ey + '" fill="none" stroke="#0F2533" stroke-width="1.1"/>' +
-        hookPath(ex, ey, dirX, 1.1) + '<ellipse cx="' + (ex - dirX * 4) + '" cy="' + (ey + 9) + '" rx="' + (S.rig.bait === '크릴' ? 4 : 6) + '" ry="2.4" fill="' + (S.rig.bait === '크릴' ? '#E7A37E' : '#B9707A') + '" transform="rotate(' + (dirX * lean * 0.5) + ' ' + (ex - dirX * 4) + ' ' + (ey + 9) + ')"/>' +
-        (label ? (function () { var right = dirX > 0 ? ex < W - 64 : ex < 64; var tx = right ? ex + dirX * 8 : ex - dirX * 12;
-          return '<text x="' + tx + '" y="' + (ey - 4) + '" font-size="9" fill="#4A6170" text-anchor="' + ((dirX > 0) === right ? 'start' : 'end') + '">' + label + '</text>'; })() : '');
-      if (has && aAbs >= 0.5) g += '<animateTransform attributeName="transform" type="rotate" dur="' + dur + 's" repeatCount="indefinite" values="0 ' + x + ' ' + y + ';' + (-dirX * sway) + ' ' + x + ' ' + y + ';0 ' + x + ' ' + y + '"/>';
-      return g + '</g>';
-    }
-    // 봉돌 앞 부품: 봉돌에서 원줄 방향으로 거꾸로 쌓기
-    var px = sinkX, py = sinkY, pre = parts.slice(0, si < 0 ? parts.length : si).reverse(), seg = '';
-    // 거꾸로 쌓으므로 부품의 "시작"(원줄 쪽 끝)은 각 구간을 다 그린 뒤 위치. 목줄 표시는 그 목줄의 첫 구간에서 전체 길이만큼 뒤로 계산
-    var labels = [];
-    pre.forEach(function (p) {
-      if (p.kind === 'trunk') {
-        var L = p.len * PX, nx = px + ux * L, ny = py + uy * L;
-        seg += '<line x1="' + px + '" y1="' + py + '" x2="' + nx + '" y2="' + ny + '" stroke="#0F2533" stroke-width="1.3"/>';
-        if (p.label) labels.push('<text x="' + (nx - ux * p.total * PX / 2 - 4) + '" y="' + (ny - uy * p.total * PX / 2 - 10) + '" font-size="9" fill="#4A6170" text-anchor="middle">' + p.label + '</text>');
-        if (p.joint) seg += snapAt(nx, ny, 1);
-        px = nx; py = ny;
-      } else if (p.kind === 'branch') {
-        seg += dangler(px, py, p.len, false, '');
-      } else if (p.kind === 'hook') {
-        var hx = px + ux * 8, hy = py + uy * 8;
-        seg += '<line x1="' + px + '" y1="' + py + '" x2="' + hx + '" y2="' + hy + '" stroke="#0F2533" stroke-width="1.3"/>' + dangler(px, py, 3, true, '') + snapAt(hx, hy, 1);
-        px = hx; py = hy;
-      }
-    });
-    seg += labels.join('');
-    // 원줄: 마지막 지점에서 화면 왼쪽 위로
-    out += '<path d="M' + px + ' ' + py + 'L' + (px + ux * 400) + ' ' + (py + uy * 400) + '" stroke="#0F2533" stroke-width="1" stroke-dasharray="4 3"/><text x="' + Math.max(8, px + ux * 120) + '" y="' + Math.max(28, py + uy * 120 - 6) + '" font-size="9" fill="#4A6170">원줄</text>';
-    out += seg;
-    // 봉돌 (밀림 등급만큼 왕복 이동) + 봉돌 뒤 부품
-    if (si >= 0) {
-      var sp = parts[si], move = cr.grade === '밀림' ? 30 : cr.grade === '주의' ? 12 : 0, dx = dirX * move;
-      var post = '', qx = sinkX + 10, qy = sinkY + 6;
-      parts.slice(si + 1).forEach(function (p) {
-        if (p.kind === 'trunk') {
-          var L = p.len * PX, ex = qx + dirX * L * 0.97, ey = bed - 3;
-          if (p.joint) post += snapAt(qx, qy, 1);
-          post += '<path d="M' + qx + ' ' + qy + 'Q' + ((qx + ex) / 2) + ' ' + (bed - 1) + ' ' + ex + ' ' + ey + '" fill="none" stroke="#0F2533" stroke-width="1.2"/>';
-          if (p.label) post += '<text x="' + (qx + dirX * p.total * PX / 2) + '" y="' + (bed + 14) + '" font-size="9" fill="#4A6170" text-anchor="middle">' + p.label + '</text>';
-          qx = ex; qy = ey;
-        } else if (p.kind === 'branch') {
-          post += dangler(qx, qy, p.len, false, '');
-        } else if (p.kind === 'hook') {
-          post += snapAt(qx, qy, 1) + dangler(qx, qy, 3, true, ''); qx += dirX * 10;
-        }
-      });
-      out += '<g>' + snapAt(sinkX, sinkY - 2, 1) + sinkerShape(sinkX, sinkY, sp.ho, sp.shape, 1.3) + post +
-        (move ? '<animateTransform attributeName="transform" type="translate" dur="4s" repeatCount="indefinite" values="0 0;' + dx + ' 0;' + dx + ' 0;0 0" keyTimes="0;0.45;0.8;1"/>' : '') + '</g>';
-      out += '<text x="' + sinkX + '" y="' + (H - 6) + '" font-size="10" font-weight="700" fill="#4A6170" text-anchor="middle">봉돌 ' + sp.ho + '호' + (sp.shape === '납작형' ? ' 납작' : '') + '</text>';
-    }
-    $('zoom-scale') && ($('zoom-scale').textContent = '화면 폭 약 ' + (Math.round(W / PX / 10) / 10) + 'm');
-    return out + '</svg>';
+    var base = simSpec(S.rig, cr.grade), comp = cmpRig ? simSpec(cmpRig, crC && crC.grade) : null;
+    var legend = comp ? '흐림: 지금 ' + rigName(S.rig) + '(' + (cr.grade || '—') + ') · 진하게: ' + rigName(cmpRig) + '(' + ((crC && crC.grade) || '—') + ')' : '';
+    var key = JSON.stringify([base, comp, Math.round(along * 10), legend]);
+    cv.setAttribute('aria-label', '채비 물리 시뮬레이션: ' + rigSummary(S.rig) + ', 바닥 근처 물살 ' + (along >= 0 ? '바다쪽 ' : '육지쪽 ') + r1(Math.abs(along)) + 'cm/s' + (comp ? ', ' + legend : ''));
+    if (key === simKey) return;
+    simKey = key;
+    if (!$('s-sim').classList.contains('on')) return;
+    sim.set({ base: base, compare: comp, U: along, legend: legend });
   }
 
   function renderSim() {
@@ -1030,11 +995,13 @@
     $('sim-back').textContent = rigSummary(S.rig) + ' · ' + spotTitle();
     var sl = slotsFor();
     var res = sl.map(function (s) { return judge(S.rig, s.v, s.wave); });
+    var cmpRig = S.cmp ? rigWith(S.rig, S.cmp) : null;
+    var resC = cmpRig ? sl.map(function (s) { return judge(cmpRig, s.v, s.wave); }) : null;
     $('sim-slots').innerHTML = sl.map(function (s, i) {
       var why = s.v == null ? '조류 정보 없음' : (r1(s.v) + 'cm/s ' + dirName(s.deg) + (s.from === 'model' ? ' (모델)' : '') + (s.wave != null ? ' · 파고 ' + s.wave + 'm' : ''));
       var extra = (s.waveLv ? ' <span class="wavelv ' + s.waveLv.cls + '">' + s.waveLv.detail + '</span>' : '') + (s.wx ? ' <span class="wx">' + wxIcon(s.wx, 16) + WX_NAME[s.wx] + '</span>' : '');
       return '<button type="button" class="btn slot' + (i === S.slot ? ' sel' : '') + '" data-slot="' + i + '"><strong>' + s.label + '</strong><span class="why">' + esc(why) + extra + '</span>' +
-        (res[i].ratio == null ? '<span class="chip">—</span>' : '<span class="chip g-' + res[i].grade + '">' + res[i].grade + '</span>') + '</button>';
+        (res[i].ratio == null ? '<span class="chip">—</span>' : resC ? '<span style="display:flex;align-items:center;gap:4px;flex:none"><span class="chip g-' + res[i].grade + '" style="opacity:.45">' + res[i].grade + '</span>→<span class="chip g-' + resC[i].grade + '">' + resC[i].grade + '</span></span>' : '<span class="chip g-' + res[i].grade + '">' + res[i].grade + '</span>') + '</button>';
     }).join('');
     var cur = sl[S.slot] || {}, cr = res[S.slot] || {};
     $('sim-v').textContent = '유속 ' + (cur.v != null ? r1(cur.v) + 'cm/s' : '—');
@@ -1043,34 +1010,28 @@
     if (S.castDeg == null) S.castDeg = castDefault();
     $('cast-label').textContent = '바다 방향 ' + dirName(S.castDeg) + '(' + Math.round(S.castDeg) + '°) · ' + (S.castSet || (S.spot && S.spot.castDeg != null) ? '저장된 방향' : '자동 추정 · 아래 버튼이나 ↺ ↻로 맞춰 주세요');
     $('sim-stage').innerHTML = stageSvg(cur, cr);
-    $('sim-zoom').innerHTML = zoomSvg(cur, cr);
+    updateSimCanvas(cur, cr, cmpRig, resC ? resC[S.slot] : null);
+    var curName = rigName(S.rig);
+    $('cmp-chips').innerHTML = [{ label: '끄기', v: '' }].concat(OPT.sinkerHo.map(function (h) { return { label: h, v: JSON.stringify({ ho: h }) }; })).concat([{ label: '납작형', v: JSON.stringify({ shape: '납작형' }) }, { label: '둥근형', v: JSON.stringify({ shape: '둥근형' }) }])
+      .filter(function (o) { var t = o.v ? rigName(rigWith(S.rig, JSON.parse(o.v))) : null; return !o.v || t !== curName; })
+      .map(function (o) { var on = (S.cmp ? JSON.stringify(S.cmp) : '') === o.v; return '<button type="button" class="btn' + (on ? ' sel' : '') + '" data-cmp=\'' + o.v + '\'>' + o.label + '</button>'; }).join('');
+    var rs = $('rec-saved'); rs.hidden = !S.mark;
+    rs.textContent = S.mark === 'drift' ? '기록됨 · 다음 예측에서 이 포인트를 더 보수적으로 계산할게요' : '기록됨 · 예측과 일치했어요';
     var nr = nextRig(), better = sl.map(function (s) { return judge(nr, s.v, s.wave); });
     var worst = res.some(function (r) { return r.grade === '밀림'; }) ? '밀림' : res.some(function (r) { return r.grade === '주의'; }) ? '주의' : '안정';
     var fixed = better.every(function (r) { return r.grade !== '밀림'; });
     $('sim-tip').innerHTML = worst === '안정' ? '<strong>이 채비로 충분해요.</strong> 시간대 내내 안정권으로 추정돼요.'
       : '<strong>바꿔 보면?</strong> ' + esc(rigName(nr)) + (fixed ? '(으)로 바꾸면 밀림 구간이 줄어들 것으로 추정돼요.' : '(으)로 바꿔도 밀리는 구간이 남아요. 물살이 약한 시간대를 노려 보세요.');
     $('sim-src').textContent = '조류 ' + (S.data.currentSource === 'model' ? 'Open-Meteo 모델' : (S.data.current.station ? '국립해양조사원 ' + S.data.current.station.name : '')) + ' · 파고·바람·기온 기상청, 돌풍 Open-Meteo. 바람은 5km 격자 평균이라 방파제 끝은 더 셀 수 있어요. 밀림 비율 1 이상이면 밀림, 0.5 미만이면 안정(가정값).';
-    $('sim-cmp-btn').textContent = rigName(nr) + '와 비교하기';
-  }
-
-  function renderCmp() {
-    if (!S.data) return;
-    var nr = nextRig(), sl = slotsFor();
-    $('cmp-title').textContent = '봉돌 ' + rigName(S.rig) + ' vs ' + rigName(nr);
-    $('cmp-a').textContent = rigName(S.rig) + ' (지금)'; $('cmp-b').textContent = rigName(nr);
-    var a = sl.map(function (s) { return judge(S.rig, s.v, s.wave); }), b = sl.map(function (s) { return judge(nr, s.v, s.wave); });
-    $('cmp-rows').innerHTML = sl.map(function (s, i) {
-      return '<div class="cmp"><strong style="font-size:14px">' + s.label + '</strong><span class="t-' + a[i].grade + '">' + a[i].grade + '</span><span class="t-' + b[i].grade + '">' + b[i].grade + '</span></div>';
-    }).join('');
-    var gain = b.filter(function (x, i) { return x.grade !== a[i].grade; }).length;
-    $('cmp-tip').textContent = gain ? rigName(nr) + '(으)로 바꾸면 ' + gain + '개 시간대의 등급이 좋아질 것으로 추정돼요. 무거울수록 투척 부담은 커져요(추부하 30호 기준).' : '두 채비의 등급 차이가 없어요. 지금 채비로도 충분해 보여요.';
-    var saved = $('cmp-saved'); saved.hidden = !S.mark;
-    saved.textContent = S.mark === 'drift' ? '기록됨 · 다음 예측에서 이 포인트를 더 보수적으로 계산할게요' : '기록됨 · 예측과 일치했어요';
+    if (cmpRig) {
+      var gain = resC.filter(function (x, i) { return x.grade !== res[i].grade; }).length;
+      $('sim-tip').innerHTML = '<strong>' + esc(rigName(S.rig)) + ' → ' + esc(rigName(cmpRig)) + '</strong> ' + (gain ? gain + '개 시간대의 등급이 달라져요. 무거울수록 투척 부담은 커져요(추부하 30호 기준).' : '등급 차이는 없어요. 지금 채비로도 충분해 보여요.');
+    }
   }
 
   function render() {
     var keepName = $('fav-name') ? $('fav-name').value : '';
-    renderMain(); renderRig(); renderSim(); renderCmp(); updateMapFlow();
+    renderMain(); renderRig(); renderSim(); updateMapFlow();
     if ($('fav-name') && keepName) $('fav-name').value = keepName;
   }
 
