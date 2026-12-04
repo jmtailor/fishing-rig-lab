@@ -288,7 +288,7 @@
     var url = GATEWAY + '/v1/spot?lat=' + S.spot.lat + '&lon=' + S.spot.lon + '&date=' + S.date;
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
-    fetch(url, { headers: { 'X-App-Id': APP_ID }, signal: ctl ? ctl.signal : undefined })
+    fetch(url, { headers: { 'X-App-Id': APP_ID }, cache: 'no-cache', signal: ctl ? ctl.signal : undefined })
       .then(function (r) { clearTimeout(timer); return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
       .then(function (j) { if (seq !== reqSeq) return; S.data = j; S.loading = false; S.slot = 0; render(); })
       .catch(function (e) { clearTimeout(timer); if (seq !== reqSeq) return; S.loading = false; S.error = e.name === 'AbortError' ? '응답이 너무 늦어요. 잠시 후 다시 시도해 주세요.' : '데이터를 불러오지 못했어요: ' + e.message; render(); });
@@ -313,16 +313,16 @@
         var m = d.model.series.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
         if (m && m.currentCms != null) { v = m.currentCms; deg = m.currentDeg; from = 'model'; }
       }
-      var wave = null, wind = null, windDeg = null;
+      var wave = null, wind = null, windDeg = null, waveFrom = '';
       if (d.weather && d.weather.series) {
         var w = d.weather.series.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
-        if (w) { wave = w.waveM == null ? null : w.waveM; wind = w.windMs; windDeg = w.windDeg; }
+        if (w) { wave = w.waveM == null ? null : w.waveM; wind = w.windMs; windDeg = w.windDeg; if (wave != null) waveFrom = 'kma'; }
       }
-      if (wave == null && d.model && d.model.series) {
+      if ((wave == null || d.currentSource === 'model') && d.model && d.model.series) {
         var mm = d.model.series.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
-        if (mm) wave = mm.waveM;
+        if (mm && mm.waveM != null) { wave = mm.waveM; waveFrom = 'model'; }
       }
-      out.push({ label: hh + '–' + String(h + 1).padStart(2, '0') + '시', v: v, deg: deg, from: from, wave: wave, wind: wind, windDeg: windDeg });
+      out.push({ label: hh + '–' + String(h + 1).padStart(2, '0') + '시', v: v, deg: deg, from: from, wave: wave, waveFrom: waveFrom, wind: wind, windDeg: windDeg });
     }
     return out;
   }
@@ -431,15 +431,16 @@
         tideTxt = ex.slice(0, 2).join(' · ') || '—'; tideSub = d.tide.station.name + ' ' + d.tide.station.distanceKm + 'km';
       }
       var curLate = d.currentSource !== 'model' && d.current.error;
-      var curSub = d.currentSource === 'model' ? '모델 추정 (가까운 조류 지점 없음)' : curLate ? '조류 지점 응답 지연 · 모델값' : (d.current.station ? d.current.station.name + ' ' + d.current.station.distanceKm + 'km' : '');
+      var curMissing = vmax < 0;
+      var curSub = curMissing ? '조류 데이터를 받지 못했어요 (일시 오류)' : d.currentSource === 'model' ? '모델 추정 (가까운 조류 지점 없음)' : curLate ? '조류 지점 응답 지연 · 모델값' : (d.current.station ? d.current.station.name + ' ' + d.current.station.distanceKm + 'km' : '');
       var saved = S.favs.some(function (f) { return Math.abs(S.spot.lat - f.lat) < 1e-4 && Math.abs(S.spot.lon - f.lon) < 1e-4; });
       html = '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h2>' + esc(spotTitle()) + '</h2><span class="tiny">' + esc(dateLabel()) + ' ' + S.hour + '–' + (S.hour + 3) + '시</span></div>' +
         '<div class="grid3">' +
         '<div class="stat"><span>최대 유속</span><strong>' + (vmax >= 0 ? r1(vmax) + ' cm/s' : '—') + '</strong><em>' + esc(curSub) + '</em></div>' +
         '<div class="stat"><span>물때</span><strong style="font-size:13px">' + esc(tideTxt) + '</strong><em>' + esc(tideSub) + '</em></div>' +
-        '<div class="stat"><span>바람·파고</span><strong>' + (first.wind != null ? first.wind + 'm/s ' + dirName(first.windDeg) + '풍' : '—') + '</strong><em>파고 ' + (first.wave != null ? first.wave + 'm' : '—') + '</em></div>' +
+        '<div class="stat"><span>바람·파고</span><strong>' + (first.wind != null ? first.wind + 'm/s ' + dirName(first.windDeg) + '풍' : '—') + '</strong><em>파고 ' + (first.wave != null ? first.wave + 'm' + (first.waveFrom === 'model' ? ' (모델)' : '') : '—') + '</em></div>' +
         '</div>' +
-        (curLate ? '<button type="button" class="btn" data-date="' + S.date + '">조류 지점 데이터 다시 불러오기</button>' : '') +
+        ((curLate || curMissing) ? '<button type="button" class="btn" data-date="' + S.date + '">조류 데이터 다시 불러오기</button>' : '') +
         (saved ? '' : '<div style="display:flex;gap:8px"><input type="text" id="fav-name" placeholder="포인트 이름 (예: 수치항 방파제)" aria-label="즐겨찾기 이름" style="flex:1"><button type="button" class="btn" data-savefav="1">저장</button></div>') +
         '<p class="tiny" style="margin:0">출처: 국립해양조사원·기상청(공공데이터포털)' + (d.currentSource === 'model' ? ', Open-Meteo 모델' : '') + '. 시뮬레이션은 추정이에요.</p>';
     }

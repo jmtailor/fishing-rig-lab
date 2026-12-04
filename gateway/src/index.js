@@ -166,8 +166,14 @@ async function getOpenMeteo(ctx, lat, lon) {
   const cacheKey = new Request(`https://cache.marine-gateway/openmeteo?${qs}`);
   let data = await (await caches.default.match(cacheKey))?.json();
   if (!data) {
-    const res = await fetch(`https://marine-api.open-meteo.com/v1/marine?${qs}`, { signal: AbortSignal.timeout(9000) });
-    if (!res.ok) throw new HttpError(502, `Open-Meteo 오류 HTTP ${res.status}`);
+    let res;
+    for (let attempt = 0; attempt < 2; attempt++) {  // 일시 오류 대비 1회 재시도
+      try {
+        res = await fetch(`https://marine-api.open-meteo.com/v1/marine?${qs}`, { signal: AbortSignal.timeout(7000) });
+        if (res.ok) break;
+      } catch { res = null; }
+    }
+    if (!res || !res.ok) throw new HttpError(502, `Open-Meteo 응답 실패${res ? ' HTTP ' + res.status : ' (시간 초과)'}`);
     data = await res.json();
     ctx.waitUntil(caches.default.put(cacheKey, new Response(JSON.stringify(data), { headers: { 'Cache-Control': 'public, max-age=3600' } })));
   }
@@ -230,11 +236,13 @@ async function route(request, env, ctx) {
       if (current.station && cur) current.station.distanceKm = cur.distanceKm;
       if (curFar) current.station = null;
       if (tideData.station && tide) tideData.station.distanceKm = tide.distanceKm;
+      // 일부라도 실패하면 브라우저가 오류 결과를 캐시하지 않도록 (다시 불러오면 바로 재시도)
+      const partial = [current.error && !curFar, tideData.error, weather.error, model.error].some(Boolean);
       return json({
         spot: { lat, lon, date },
         currentSource: curFar ? 'model' : 'station',
         current, tide: tideData, tidebed, weather, model,
-      }, 200, 600);
+      }, 200, partial ? 0 : 600);
     }
     default:
       throw new HttpError(404, '없는 경로예요');
