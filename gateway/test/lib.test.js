@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { kmaGrid, kmaBase, dirToDeg, nearest, normalizeTide, normalizeKma, todayKst } from '../src/lib.js';
+import { kmaGrid, kmaBase, kmaUltraBase, dirToDeg, nearest, normalizeTide, normalizeKma, normalizeUltra, meanOf, todayKst } from '../src/lib.js';
 
 test('kmaGrid: 수치항은 점검 스크립트와 같은 격자(91,74)', () => {
   assert.deepEqual(kmaGrid(35.09991, 128.69702), { nx: 91, ny: 74 });
@@ -39,5 +39,26 @@ test('normalizeKma: 시각별 묶음', () => {
     { category: 'VEC', fcstDate: '20261204', fcstTime: '0600', fcstValue: '338' },
     { category: 'SKY', fcstDate: '20261204', fcstTime: '0600', fcstValue: '1' },
   ]);
-  assert.deepEqual(rows, [{ time: '2026-12-04 06:00', windMs: 1.6, windDeg: 338 }]);
+  assert.deepEqual(rows, [{ time: '2026-12-04 06:00', windMs: 1.6, windDeg: 338, sky: 1 }]);
+});
+
+test('kmaUltraBase: 매시 30분 발표, 45분 여유', () => {
+  // 10:12 KST → 09:30 발표
+  assert.deepEqual(kmaUltraBase(Date.UTC(2026, 11, 4, 1, 12)), { base_date: '20261204', base_time: '0930' });
+  // 00:20 KST → 전날 23:30 발표
+  assert.deepEqual(kmaUltraBase(Date.UTC(2026, 11, 3, 15, 20)), { base_date: '20261203', base_time: '2330' });
+});
+
+test('normalizeUltra: 낙뢰·강수형태', () => {
+  const rows = normalizeUltra([
+    { category: 'LGT', fcstDate: '20261204', fcstTime: '1100', fcstValue: '0' },
+    { category: 'PTY', fcstDate: '20261204', fcstTime: '1100', fcstValue: '1' },
+    { category: 'T1H', fcstDate: '20261204', fcstTime: '1100', fcstValue: '12' },
+  ]);
+  assert.deepEqual(rows, [{ time: '2026-12-04 11:00', lightning: 0, pty: 1 }]);
+});
+
+test('meanOf: null 제외 평균', () => {
+  assert.equal(meanOf([1, null, 2, undefined, 3]), 2);
+  assert.equal(meanOf([null]), null);
 });

@@ -99,7 +99,8 @@ export function normalizeTidebed(items) {
 
 /** 단기예보 항목 → 시각별 묶음 (풍속 WSD, 풍향 VEC, 파고 WAV, 기온 TMP, 강수확률 POP) */
 export function normalizeKma(items) {
-  const keep = { WSD: 'windMs', VEC: 'windDeg', WAV: 'waveM', TMP: 'tempC', POP: 'rainPct' };
+  // SKY: 1 맑음, 3 구름많음, 4 흐림 / PTY: 0 없음, 1 비, 2 비·눈, 3 눈, 4 소나기
+  const keep = { WSD: 'windMs', VEC: 'windDeg', WAV: 'waveM', TMP: 'tempC', POP: 'rainPct', SKY: 'sky', PTY: 'pty' };
   const byTime = new Map();
   for (const it of items) {
     const key = keep[it.category];
@@ -109,4 +110,29 @@ export function normalizeKma(items) {
     byTime.get(t)[key] = Number(it.fcstValue);
   }
   return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
+}
+
+/** 초단기예보 발표시각 (매시 30분 발표, 약 15분 뒤 제공) */
+export function kmaUltraBase(nowMs = Date.now()) {
+  const k = new Date(nowMs + KST_OFFSET_MS - 45 * 60 * 1000);
+  const ymd = `${k.getUTCFullYear()}${String(k.getUTCMonth() + 1).padStart(2, '0')}${String(k.getUTCDate()).padStart(2, '0')}`;
+  return { base_date: ymd, base_time: `${String(k.getUTCHours()).padStart(2, '0')}30` };
+}
+
+/** 초단기예보 → 시각별 낙뢰(LGT, kA)와 강수형태 */
+export function normalizeUltra(items) {
+  const byTime = new Map();
+  for (const it of items) {
+    if (it.category !== 'LGT' && it.category !== 'PTY' && it.category !== 'SKY') continue;
+    const t = `${it.fcstDate.slice(0, 4)}-${it.fcstDate.slice(4, 6)}-${it.fcstDate.slice(6, 8)} ${it.fcstTime.slice(0, 2)}:00`;
+    if (!byTime.has(t)) byTime.set(t, { time: t });
+    byTime.get(t)[{ LGT: 'lightning', PTY: 'pty', SKY: 'sky' }[it.category]] = Number(it.fcstValue);
+  }
+  return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
+}
+
+/** 과거 구간 평균 (null 제외) */
+export function meanOf(values) {
+  const v = values.filter((x) => x !== null && x !== undefined && Number.isFinite(Number(x))).map(Number);
+  return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 100) / 100 : null;
 }

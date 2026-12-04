@@ -11,8 +11,8 @@
 
 import stations from './stations.json';
 import {
-  nearest, kmaGrid, kmaBase, todayKst,
-  normalizeCurrent, normalizeTide, normalizeTidebed, normalizeKma,
+  nearest, kmaGrid, kmaBase, kmaUltraBase, todayKst, meanOf,
+  normalizeCurrent, normalizeTide, normalizeTidebed, normalizeKma, normalizeUltra,
 } from './lib.js';
 
 const API = 'https://apis.data.go.kr';
@@ -149,10 +149,17 @@ async function getWeather(env, ctx, lat, lon) {
   const r = await upstream(env, ctx, '1360000/VilageFcstInfoService_2.0/getVilageFcst',
     { ...base, nx, ny, numOfRows: 1000, pageNo: 1, dataType: 'JSON' }, 30 * 60);
   if (r.error) throw new HttpError(502, `단기예보 오류: ${r.error}`);
+  let nowcast = [];
+  try {
+    const u = await upstream(env, ctx, '1360000/VilageFcstInfoService_2.0/getUltraSrtFcst',
+      { ...kmaUltraBase(), nx, ny, numOfRows: 60, pageNo: 1, dataType: 'JSON' }, 10 * 60);
+    if (!u.error) nowcast = normalizeUltra(itemsOf(u.data));
+  } catch { /* 낙뢰 정보는 선택 */ }
   return {
     grid: { nx, ny, ...base },
-    unit: { wind: 'm/s', windDir: '불어오는 방향(°)', wave: 'm', temp: '°C', rain: '%' },
+    unit: { wind: 'm/s', windDir: '불어오는 방향(°)', wave: 'm', temp: '°C', rain: '%', sky: '1 맑음 3 구름많음 4 흐림', pty: '0 없음 1 비 2 비/눈 3 눈 4 소나기', lightning: 'kA (0 없음)' },
     series: normalizeKma(itemsOf(r.data)),
+    nowcast,
     source: ATTRIBUTION.kma,
   };
 }
@@ -160,10 +167,10 @@ async function getWeather(env, ctx, lat, lon) {
 /** Open-Meteo 해양 모델: 동해처럼 조류 예보지점이 없는 곳의 보조 데이터 (해안 정확도 제한, 상업 이용 시 유료) */
 async function getOpenMeteo(ctx, lat, lon) {
   const qs = new URLSearchParams({
-    latitude: lat.toFixed(4), longitude: lon.toFixed(4), timezone: 'Asia/Seoul', forecast_days: '2',
+    latitude: lat.toFixed(4), longitude: lon.toFixed(4), timezone: 'Asia/Seoul', forecast_days: '3', past_days: '30',
     hourly: 'wave_height,wave_period,ocean_current_velocity,ocean_current_direction',
   }).toString();
-  const cacheKey = new Request(`https://cache.marine-gateway/openmeteo?${qs}`);
+  const cacheKey = new Request(`https://cache.marine-gateway/openmeteo2?${qs}`);
   let data = await (await caches.default.match(cacheKey))?.json();
   if (!data) {
     let res;
@@ -178,16 +185,22 @@ async function getOpenMeteo(ctx, lat, lon) {
     ctx.waitUntil(caches.default.put(cacheKey, new Response(JSON.stringify(data), { headers: { 'Cache-Control': 'public, max-age=3600' } })));
   }
   const h = data.hourly || {};
+  const nowKey = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 13).replace('T', ' ');
+  const times = (h.time || []).map((t) => t.replace('T', ' '));
+  const pastIdx = times.map((t, i) => (t.slice(0, 13) < nowKey ? i : -1)).filter((i) => i >= 0);
+  const firstFuture = times.findIndex((t) => t.slice(0, 10) >= nowKey.slice(0, 10));
+  const keepFrom = firstFuture < 0 ? 0 : firstFuture;
   return {
     grid: { lat: data.latitude, lon: data.longitude },
+    waveMean30d: meanOf(pastIdx.map((i) => h.wave_height?.[i])),
     unit: { wave: 'm', period: 's', current: 'cm/s', currentDir: '흐르는 방향(°)' },
-    series: (h.time || []).map((t, i) => ({
-      time: t.replace('T', ' '),
+    series: times.slice(keepFrom).map((t, j) => { const i = j + keepFrom; return {
+      time: t,
       waveM: h.wave_height?.[i] ?? null,
       wavePeriodS: h.wave_period?.[i] ?? null,
       currentCms: h.ocean_current_velocity?.[i] == null ? null : Math.round(h.ocean_current_velocity[i] / 0.036 * 10) / 10,
       currentDeg: h.ocean_current_direction?.[i] ?? null,
-    })),
+    }; }),
     source: 'Open-Meteo Marine (모델 추정, 연안 정확도 제한)',
   };
 }
