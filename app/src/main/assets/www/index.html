@@ -286,10 +286,12 @@
     var seq = ++reqSeq;
     S.loading = true; S.error = ''; S.data = null; render();
     var url = GATEWAY + '/v1/spot?lat=' + S.spot.lat + '&lon=' + S.spot.lon + '&date=' + S.date;
-    fetch(url, { headers: { 'X-App-Id': APP_ID } })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
+    fetch(url, { headers: { 'X-App-Id': APP_ID }, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { clearTimeout(timer); return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
       .then(function (j) { if (seq !== reqSeq) return; S.data = j; S.loading = false; S.slot = 0; render(); })
-      .catch(function (e) { if (seq !== reqSeq) return; S.loading = false; S.error = '데이터를 불러오지 못했어요: ' + e.message; render(); });
+      .catch(function (e) { clearTimeout(timer); if (seq !== reqSeq) return; S.loading = false; S.error = e.name === 'AbortError' ? '응답이 너무 늦어요. 잠시 후 다시 시도해 주세요.' : '데이터를 불러오지 못했어요: ' + e.message; render(); });
   }
 
   // 시간대(시작시각부터 3시간)의 조류·파고·바람 뽑기

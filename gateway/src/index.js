@@ -63,7 +63,12 @@ async function upstream(env, ctx, path, params, ttl) {
   const hit = await cache.match(cacheKey);
   if (hit) return { data: await hit.json(), cached: true };
 
-  const res = await fetch(`${API}/${path}?serviceKey=${keyParam(env)}&${qs}`, { cf: { cacheTtl: 0 } });
+  let res;
+  try {
+    res = await fetch(`${API}/${path}?serviceKey=${keyParam(env)}&${qs}`, { cf: { cacheTtl: 0 }, signal: AbortSignal.timeout(9000) });
+  } catch (e) {
+    throw new HttpError(504, '상위 API 응답이 늦어요 (9초 초과)');
+  }
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch {
@@ -117,22 +122,25 @@ async function getTide(env, ctx, obsCode, date) {
 async function getTidebed(env, ctx, lat, lon, date) {
   // 방파제·육지 좌표는 거부되므로, 실패하면 가까운 조류 지점(바다) 방향으로 조금씩 옮겨 재시도
   const sea = nearest(stations.current, lat, lon, 1)[0];
-  const tries = [0, 0.15, 0.3, 0.5];
-  for (const t of tries) {
+  // 여러 보정 좌표를 동시에 조회하고, 원래 좌표에 가장 가까운 성공 결과를 쓴다 (순차 재시도는 느림)
+  const tries = sea ? [0, 0.15, 0.3, 0.5] : [0];
+  const results = await Promise.all(tries.map(async (t) => {
     const qLat = sea ? lat + (sea.lat - lat) * t : lat;
     const qLon = sea ? lon + (sea.lon - lon) * t : lon;
-    const r = await upstream(env, ctx, '1192136/tidebed/GetTidebedApiService',
-      { lat: qLat.toFixed(5), lot: qLon.toFixed(5), reqDate: date, min: 30, numOfRows: 48, pageNo: 1, type: 'json' }, 12 * 3600);
-    if (!r.error) {
-      return {
-        query: { lat: Number(qLat.toFixed(5)), lon: Number(qLon.toFixed(5)), shifted: t > 0 },
-        unit: { height: 'cm' },
-        series: normalizeTidebed(itemsOf(r.data)),
-        source: ATTRIBUTION.khoa,
-      };
-    }
-  }
-  throw new HttpError(502, 'TideBED: 이 좌표 근처에서 조위를 계산하지 못했어요');
+    try {
+      const r = await upstream(env, ctx, '1192136/tidebed/GetTidebedApiService',
+        { lat: qLat.toFixed(5), lot: qLon.toFixed(5), reqDate: date, min: 30, numOfRows: 48, pageNo: 1, type: 'json' }, 12 * 3600);
+      return r.error ? null : { t, qLat, qLon, data: r.data };
+    } catch { return null; }
+  }));
+  const ok = results.find(Boolean);
+  if (!ok) throw new HttpError(502, 'TideBED: 이 좌표 근처에서 조위를 계산하지 못했어요');
+  return {
+    query: { lat: Number(ok.qLat.toFixed(5)), lon: Number(ok.qLon.toFixed(5)), shifted: ok.t > 0 },
+    unit: { height: 'cm' },
+    series: normalizeTidebed(itemsOf(ok.data)),
+    source: ATTRIBUTION.khoa,
+  };
 }
 
 async function getWeather(env, ctx, lat, lon) {
@@ -158,7 +166,7 @@ async function getOpenMeteo(ctx, lat, lon) {
   const cacheKey = new Request(`https://cache.marine-gateway/openmeteo?${qs}`);
   let data = await (await caches.default.match(cacheKey))?.json();
   if (!data) {
-    const res = await fetch(`https://marine-api.open-meteo.com/v1/marine?${qs}`);
+    const res = await fetch(`https://marine-api.open-meteo.com/v1/marine?${qs}`, { signal: AbortSignal.timeout(9000) });
     if (!res.ok) throw new HttpError(502, `Open-Meteo 오류 HTTP ${res.status}`);
     data = await res.json();
     ctx.waitUntil(caches.default.put(cacheKey, new Response(JSON.stringify(data), { headers: { 'Cache-Control': 'public, max-age=3600' } })));
