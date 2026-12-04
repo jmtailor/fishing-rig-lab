@@ -253,7 +253,7 @@
   var GATEWAY = 'https://marine-gateway.jmtailor.workers.dev';
   var APP_ID = 'fishing-rig-lab';
   var FAV_KEY = 'frl.favorites.v1';
-  var RIG_KEY = 'frl.rig.v1';
+  var RIG_KEY = 'frl.rig.v2';
   // 부품 선택지 (채비노트 원투 채비 규격 참고: 원줄 나일론 4~6호·PE 1.5~2호, 목줄 카본 2~3호 30~50cm, 도래 8~10호,
   // 바늘 도다리 9~13호·보리멸 6~10호·붕장어/우럭 12~14호·감성돔 1~5호, 봉돌 20~30호)
   var OPT = {
@@ -266,20 +266,25 @@
     cardHook: ['8호', '10호', '12호'],
     bait: ['청갯지렁이', '참갯지렁이', '크릴']
   };
-  var PART_NAME = { leader: '목줄', branch: '가지줄(+가지바늘)', sinker: '봉돌', hook: '바늘(끝바늘)' };
-  // 기본값: 사용자 자작 1단 (원줄 → 채비줄 20cm → 가지줄+바늘 → 봉돌)
+  var PART_NAME = { leader: '목줄', sinker: '봉돌', hook: '끝바늘' };
+  var BRANCH_N = ['0', '1', '2', '3'];
+  var uid = 0;
+  function pid() { uid += 1; return 'p' + Date.now().toString(36) + uid; }
+  function newPart(kind) {
+    if (kind === 'leader') return { id: pid(), kind: 'leader', ho: '3호', len: '30cm', n: 0, bHo: '2호', bLen: '5cm' };
+    return { id: pid(), kind: kind };
+  }
+  // 기본값: 사용자 자작 1단 (원줄 → 목줄 20cm, 가운데 가지줄 1개(5cm) → 봉돌 20호)
   function defaultRig() {
+    var lead = newPart('leader'); lead.len = '20cm'; lead.n = 1;
     return {
       type: 'self', line: '나일론 4호', bait: '청갯지렁이',
       card: { sinkerHo: '20호', shape: '둥근형', hook: '10호' },
-      self: {
-        order: ['leader', 'branch', 'sinker', 'hook'], on: { leader: true, branch: true, sinker: true, hook: false },
-        leader: { ho: '3호', len: '20cm' }, branch: { ho: '2호', len: '5cm' }, sinker: { ho: '20호', shape: '둥근형' }, hook: { type: '보리멸', ho: '8호' }
-      }
+      self: { parts: [lead, newPart('sinker')], sinker: { ho: '20호', shape: '둥근형' }, hook: { type: '보리멸', ho: '8호' } }
     };
   }
   function loadRig() {
-    try { var r = JSON.parse(localStorage.getItem(RIG_KEY)); if (r && r.self && r.card) return r; } catch (e) {}
+    try { var r = JSON.parse(localStorage.getItem(RIG_KEY)); if (r && r.self && r.self.parts && r.card) return r; } catch (e) {}
     return defaultRig();
   }
   var REGIONS = {
@@ -510,7 +515,7 @@
   // 채비 → 계산에 쓰는 값
   function rigSpec(r) {
     var sk = r.type === 'card' ? r.card : r.self.sinker;
-    var hooks = r.type === 'card' ? 3 : (r.self.on.branch ? 1 : 0) + (r.self.on.hook ? 1 : 0);
+    var hooks = r.type === 'card' ? 3 : r.self.parts.reduce(function (a, q) { return a + (q.kind === 'leader' ? Number(q.n) : q.kind === 'hook' ? 1 : 0); }, 0);
     var lineF = { '나일론 3호': 0.9, '나일론 4호': 1.0, '나일론 5호': 1.12, '합사 1.5호+힘줄': 0.55, '합사 2호+힘줄': 0.62 }[r.line] || 1;
     return { sinkerHo: parseInt(sk.ho || sk.sinkerHo, 10), shape: sk.shape, hooks: hooks, lineF: lineF, bait: r.bait };
   }
@@ -536,16 +541,17 @@
   function rigName(r) { var sp = rigSpec(r); return sp.sinkerHo + '호' + (sp.shape === '납작형' ? ' 납작' : ''); }
   function rigSummary(r) {
     if (r.type === 'card') return '카드채비(3단) · 봉돌 ' + rigName(r);
-    var parts = r.self.order.filter(function (k) { return r.self.on[k]; }).map(function (k) { return { leader: '목줄', branch: '가지줄', sinker: '봉돌', hook: '바늘' }[k]; });
-    return '자작 · 원줄→' + parts.join('→');
+    return '자작 · 원줄→' + r.self.parts.map(function (q) {
+      return q.kind === 'leader' ? '목줄' + q.len + (Number(q.n) ? '(가지' + q.n + ')' : '') : q.kind === 'sinker' ? '봉돌' : '끝바늘';
+    }).join('→');
   }
-
   function setPath(path, val) {
     var ks = path.split('.'), o = S.rig;
     for (var i = 0; i < ks.length - 1; i++) o = o[ks[i]];
     o[ks[ks.length - 1]] = val;
     if (path === 'self.hook.type') S.rig.self.hook.ho = OPT.hookType[val][1];
   }
+  function partById(id) { return S.rig.self.parts.filter(function (q) { return q.id === id; })[0]; }
 
   // ---------- 바다 방향 저장 (즐겨찾기에도 반영) ----------
   function currentFav() {
@@ -647,8 +653,10 @@
       S.favs.push(fv); S.spot.name = nm; saveFavs(); render();
     }
     else if (ds.path) { setPath(ds.path, ds.val); saveRig(); render(); }
-    else if (ds.move) { var o = S.rig.self.order, i = o.indexOf(ds.move), j = i + Number(ds.dir); if (j >= 0 && j < o.length) { o[i] = o[j]; o[j] = ds.move; saveRig(); render(); } }
-    else if (ds.toggle) { S.rig.self.on[ds.toggle] = !S.rig.self.on[ds.toggle]; saveRig(); render(); }
+    else if (ds.move) { var o = S.rig.self.parts, i = o.indexOf(partById(ds.move)), j = i + Number(ds.dir); if (i >= 0 && j >= 0 && j < o.length) { var tmp = o[i]; o[i] = o[j]; o[j] = tmp; saveRig(); render(); } }
+    else if (ds.del) { S.rig.self.parts = S.rig.self.parts.filter(function (q) { return q.id !== ds.del; }); saveRig(); render(); }
+    else if (ds.add) { S.rig.self.parts.push(newPart(ds.add)); saveRig(); render(); }
+    else if (ds.pf) { var pq = partById(ds.pf); if (pq) { pq[ds.field] = ds.field === 'n' ? Number(ds.val) : ds.val; saveRig(); render(); } }
     else if (ds.rigreset) { S.rig = defaultRig(); saveRig(); render(); }
     else if (ds.slot != null) { S.slot = +ds.slot; render(); }
     else if (ds.cast) { setCast(((S.castDeg == null ? castDefault() : S.castDeg) + Number(ds.cast) + 360) % 360); }
@@ -658,19 +666,27 @@
   });
 
   // ---------- 그리기 ----------
-  // 채비 구성 목록: 원줄 다음부터 순서대로 [{kind, len(cm), ho, ...}]
+  // 그리기용 평탄화 목록: 원줄 다음부터 순서대로
+  //  trunk(목줄 구간, len cm, joint=부품 시작이라 스냅도래 있음, label) / branch(가지줄, 길이 0으로 부착점) / sinker / hook
+  //  목줄에 가지줄 n개 → 목줄 길이를 n+1등분한 지점에 위에서부터 배치
   function rigParts(r) {
     if (r.type === 'card') {
-      return [{ kind: 'trunk', len: 25 }, { kind: 'branch', len: 6, hook: r.card.hook }, { kind: 'trunk', len: 25 }, { kind: 'branch', len: 6, hook: r.card.hook },
-        { kind: 'trunk', len: 25 }, { kind: 'branch', len: 6, hook: r.card.hook }, { kind: 'trunk', len: 15 }, { kind: 'sinker', ho: parseInt(r.card.sinkerHo, 10), shape: r.card.shape }];
+      var cb = { kind: 'branch', len: 6, hook: r.card.hook };
+      return [{ kind: 'trunk', len: 25, joint: true, label: '' }, cb, { kind: 'trunk', len: 25 }, cb, { kind: 'trunk', len: 25 }, cb, { kind: 'trunk', len: 15 },
+        { kind: 'sinker', ho: parseInt(r.card.sinkerHo, 10), shape: r.card.shape, joint: true }];
     }
-    var sf = r.self;
-    return sf.order.filter(function (k) { return sf.on[k]; }).map(function (k) {
-      if (k === 'leader') return { kind: 'leader', len: parseInt(sf.leader.len, 10), ho: sf.leader.ho };
-      if (k === 'branch') return { kind: 'branch', len: parseInt(sf.branch.len, 10), ho: sf.branch.ho, hook: sf.hook.type + ' ' + sf.hook.ho };
-      if (k === 'sinker') return { kind: 'sinker', ho: parseInt(sf.sinker.ho, 10), shape: sf.sinker.shape };
-      return { kind: 'hook', hook: sf.hook.type + ' ' + sf.hook.ho };
+    var sf = r.self, out = [];
+    sf.parts.forEach(function (q) {
+      if (q.kind === 'leader') {
+        var L = parseInt(q.len, 10), n = Number(q.n), segLen = L / (n + 1), bl = parseInt(q.bLen, 10);
+        for (var i = 0; i <= n; i++) {
+          out.push({ kind: 'trunk', len: segLen, joint: i === 0, label: i === 0 ? '목줄 ' + L + 'cm' + (n ? ' · 가지 ' + n + '개' : '') : '', total: L });
+          if (i < n) out.push({ kind: 'branch', len: bl, at: Math.round(segLen * (i + 1)), hook: sf.hook.type + ' ' + sf.hook.ho });
+        }
+      } else if (q.kind === 'sinker') out.push({ kind: 'sinker', ho: parseInt(sf.sinker.ho, 10), shape: sf.sinker.shape, joint: true });
+      else out.push({ kind: 'hook', joint: true, hook: sf.hook.type + ' ' + sf.hook.ho });
     });
+    return out;
   }
   function hookPath(x, y, dir, sc) {
     sc = sc || 1; dir = dir || 1;
@@ -682,33 +698,30 @@
     var w = (flat ? 24 : 15) * k * sc, h = (flat ? 9 : 14) * k * sc;
     return '<rect x="' + (x - w / 2) + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (flat ? 3 : 6) * sc + '" fill="#4A6170"/>';
   }
-  // 세로 구성도 (조립 화면 왼쪽)
+  // 세로 구성도 (조립 화면 왼쪽): 1cm ≈ 1.1px, 가지줄은 실제 부착 위치에
   function rigSvg() {
-    var parts = rigParts(S.rig), x = 34, y = 18, out = '', scale = 1.1;
+    var parts = rigParts(S.rig), x = 40, y = 18, out = '', sc = 1.1;
     out += '<text x="4" y="10" font-size="10" fill="#4A6170">원줄</text><line x1="' + x + '" y1="0" x2="' + x + '" y2="' + y + '" stroke="#0F2533" stroke-width="1.5"/>';
-    parts.forEach(function (p, i) {
-      out += snapAt(x, y);
-      if (p.kind === 'leader' || p.kind === 'trunk') {
-        var L = Math.max(14, p.len * scale);
-        out += '<line x1="' + x + '" y1="' + (y + 3) + '" x2="' + x + '" y2="' + (y + L) + '" stroke="#0F2533" stroke-width="1.3"/>';
-        if (p.kind === 'leader') out += '<text x="' + (x + 6) + '" y="' + (y + L / 2 + 3) + '" font-size="9" fill="#4A6170">목줄 ' + p.len + 'cm</text>';
+    parts.forEach(function (p) {
+      if (p.joint) out += snapAt(x, y);
+      if (p.kind === 'trunk') {
+        var L = Math.max(6, p.len * sc);
+        out += '<line x1="' + x + '" y1="' + y + '" x2="' + x + '" y2="' + (y + L) + '" stroke="#0F2533" stroke-width="1.3"/>';
+        if (p.label) out += '<text x="' + (x - 5) + '" y="' + (y + Math.max(8, p.total * sc / 2)) + '" font-size="8.5" fill="#4A6170" text-anchor="end">' + p.total + 'cm</text>';
         y += L;
       } else if (p.kind === 'branch') {
-        var bl = Math.max(10, p.len * 1.6);
-        out += '<line x1="' + x + '" y1="' + (y + 3) + '" x2="' + x + '" y2="' + (y + 12) + '" stroke="#0F2533" stroke-width="1.3"/>';
-        out += '<path d="M' + x + ' ' + (y + 6) + 'L' + (x + bl) + ' ' + (y + 6 + bl * 0.35) + '" stroke="#0F2533" stroke-width="1.2" fill="none"/>' + hookPath(x + bl, y + 6 + bl * 0.35, 1, 0.9);
-        if (S.rig.type === 'self') out += '<text x="' + (x + bl + 6) + '" y="' + (y + 14) + '" font-size="9" fill="#4A6170">가지 ' + p.len + 'cm</text>';
-        y += 12;
+        var bl = Math.max(8, p.len * 1.4);
+        out += '<path d="M' + x + ' ' + y + 'L' + (x + bl) + ' ' + (y + bl * 0.3) + '" stroke="#0F2533" stroke-width="1.1" fill="none"/>' + hookPath(x + bl, y + bl * 0.3, 1, 0.8);
+        if (p.at != null) out += '<text x="' + (x + bl + 6) + '" y="' + (y + 6) + '" font-size="8.5" fill="#4A6170">' + p.at + 'cm</text>';
       } else if (p.kind === 'sinker') {
-        out += '<line x1="' + x + '" y1="' + (y + 3) + '" x2="' + x + '" y2="' + (y + 6) + '" stroke="#0F2533" stroke-width="1.3"/>' + sinkerShape(x, y + 6, p.ho, p.shape);
-        out += '<text x="' + (x + 14) + '" y="' + (y + 16) + '" font-size="9" fill="#4A6170">' + p.ho + '호</text>';
-        y += 6 + 18;
+        out += '<line x1="' + x + '" y1="' + y + '" x2="' + x + '" y2="' + (y + 4) + '" stroke="#0F2533" stroke-width="1.3"/>' + sinkerShape(x, y + 4, p.ho, p.shape);
+        out += '<text x="' + (x + 14) + '" y="' + (y + 14) + '" font-size="9" fill="#4A6170">' + p.ho + '호</text>';
+        y += 4 + 18;
       } else if (p.kind === 'hook') {
-        out += hookPath(x, y + 3, 1, 1.1); y += 16;
+        out += hookPath(x, y + 2, 1, 1.05); y += 14;
       }
-      if (i === parts.length - 1) return;
     });
-    var H = Math.max(120, y + 6);
+    var H = Math.max(120, y + 8);
     return '<svg width="112" height="' + H + '" viewBox="0 0 112 ' + H + '" role="img" aria-label="채비 구성도: ' + esc(rigSummary(S.rig)) + '">' + out + '</svg>';
   }
 
@@ -787,18 +800,32 @@
       out.push([false, '바늘이 많아 투척·회수 때 엉킴 주의']);
       return out;
     }
-    var on = r.self.order.filter(function (k) { return r.self.on[k]; });
-    if (sp.hooks === 0) out.push([false, '바늘이 없어요. 가지줄이나 끝바늘을 켜 주세요']);
-    var bi = on.indexOf('branch'), si = on.indexOf('sinker'), li = on.indexOf('leader');
-    var bLen = parseInt(r.self.branch.len, 10), lLen = parseInt(r.self.leader.len, 10);
-    if (bi >= 0 && si >= 0 && Math.abs(bi - si) === 1 && bLen >= 10) out.push([false, '가지줄(' + bLen + 'cm)이 봉돌 바로 옆이라 바늘이 봉돌에 감길 수 있어요']);
-    else if (bi >= 0 && si >= 0 && li >= 0 && Math.min(bi, si) < li && li < Math.max(bi, si) && bLen >= lLen) out.push([false, '가지줄이 목줄 간격(' + lLen + 'cm)보다 길어 봉돌과 감길 수 있어요']);
-    else if (bi >= 0) out.push([true, '가지바늘–봉돌 간섭 없음']);
-    var hi = on.indexOf('hook');
-    if (hi >= 0 && hi !== on.length - 1) out.push([false, '끝바늘 뒤에 다른 부품이 이어져 있어요 (바늘은 보통 맨 끝)']);
-    if (si >= 0 && si < on.length - 1) out.push([true, '봉돌 아래 부품은 바닥을 따라 눕는 구성이에요']);
+    var ps = r.self.parts, si = ps.map(function (q) { return q.kind; }).indexOf('sinker');
+    if (sp.hooks === 0) out.push([false, '바늘이 없어요. 목줄에 가지줄을 달거나 끝바늘을 추가해 주세요']);
+    var warned = false;
+    ps.forEach(function (q, i) {
+      if (q.kind !== 'leader' || !Number(q.n)) return;
+      var L = parseInt(q.len, 10), gap = L / (Number(q.n) + 1), bl = parseInt(q.bLen, 10);
+      if (Number(q.n) > 1 && bl >= gap) { out.push([false, '목줄 ' + L + 'cm의 가지 간격 ' + Math.round(gap) + 'cm보다 가지줄(' + bl + 'cm)이 길어 위아래 바늘이 감길 수 있어요']); warned = true; }
+      var nextSinker = ps[i + 1] && ps[i + 1].kind === 'sinker', prevSinker = ps[i - 1] && ps[i - 1].kind === 'sinker';
+      if ((nextSinker || prevSinker) && bl >= gap) { out.push([false, '가지줄(' + bl + 'cm)이 봉돌까지 거리(' + Math.round(gap) + 'cm)보다 길어 봉돌에 감길 수 있어요']); warned = true; }
+    });
+    if (!warned && sp.hooks) out.push([true, '가지줄 간격·봉돌 간섭 없음']);
+    ps.forEach(function (q, i) {
+      if (q.kind === 'hook' && i < ps.length - 1) {
+        if (ps[i + 1].kind === 'hook') out.push([true, (i + 1) + '·' + (i + 2) + '번 끝바늘을 이어 단 쌍바늘 구성이에요']);
+        else out.push([false, (i + 1) + '번 끝바늘 뒤에 ' + PART_NAME[ps[i + 1].kind] + '이(가) 이어져 있어요 (바늘 고리에 연결)']);
+      }
+    });
+    if (si >= 0 && si < ps.length - 1) out.push([true, '봉돌 아래 부품은 바닥을 따라 눕는 구성이에요']);
     if (r.line.indexOf('합사') === 0) out.push([true, '합사는 힘줄(쇼크리더) 연결 필수']);
     return out;
+  }
+  function partChips(id, field, opts, cur) {
+    return '<div class="opts wrap">' + opts.map(function (n) {
+      var on = String(cur) === String(n);
+      return '<button type="button" class="btn' + (on ? ' sel' : '') + '" aria-pressed="' + on + '" data-pf="' + id + '" data-field="' + field + '" data-val="' + esc(n) + '">' + esc(n) + '</button>';
+    }).join('') + '</div>';
   }
   function renderRig() {
     var r = S.rig, sf = r.self;
@@ -815,21 +842,31 @@
         '<fieldset><legend>봉돌 모양</legend>' + chips('card.shape', OPT.shape, r.card.shape) + '</fieldset>' +
         '<fieldset><legend>카드채비 바늘 (시판 규격)</legend>' + chips('card.hook', OPT.cardHook, r.card.hook) + '</fieldset>';
     } else {
-      html += '<p class="label">원줄 다음 구성 (↑↓로 순서 변경, 사용 끄기 가능)</p>';
-      sf.order.forEach(function (k, i) {
-        var on = sf.on[k], fixed = k === 'sinker';
-        var body = k === 'leader' ? '<p class="sub">호수</p>' + chips('self.leader.ho', OPT.leaderHo, sf.leader.ho) + '<p class="sub">길이</p>' + chips('self.leader.len', OPT.leaderLen, sf.leader.len)
-          : k === 'branch' ? '<p class="sub">호수</p>' + chips('self.branch.ho', OPT.branchHo, sf.branch.ho) + '<p class="sub">길이</p>' + chips('self.branch.len', OPT.branchLen, sf.branch.len) + '<p class="tiny" style="margin:0">가지바늘은 아래 바늘 설정을 따라가요</p>'
-          : k === 'sinker' ? '<p class="sub">호수</p>' + chips('self.sinker.ho', OPT.sinkerHo, sf.sinker.ho) + '<p class="sub">모양</p>' + chips('self.sinker.shape', OPT.shape, sf.sinker.shape)
-          : '<p class="sub">종류</p>' + chips('self.hook.type', Object.keys(OPT.hookType), sf.hook.type) + '<p class="sub">호수</p>' + chips('self.hook.ho', OPT.hookType[sf.hook.type], sf.hook.ho);
+      html += '<p class="label">원줄 다음 구성 (↑↓ 순서 변경 · 목줄과 끝바늘은 여러 개 추가 가능)</p>';
+      sf.parts.forEach(function (q, i) {
+        var body = '';
+        if (q.kind === 'leader') {
+          var L = parseInt(q.len, 10), n = Number(q.n);
+          body = '<p class="sub">호수</p>' + partChips(q.id, 'ho', OPT.leaderHo, q.ho) + '<p class="sub">길이</p>' + partChips(q.id, 'len', OPT.leaderLen, q.len) +
+            '<p class="sub">가지줄 개수 (목줄을 균등하게 나눈 지점에 위에서부터)</p>' + partChips(q.id, 'n', BRANCH_N, String(n)) +
+            (n ? '<p class="tiny" style="margin:0">위치: 위에서 ' + Array.apply(null, Array(n)).map(function (_, k) { return Math.round(L / (n + 1) * (k + 1)) + 'cm'; }).join(', ') + '</p>' +
+              '<p class="sub">가지줄 호수</p>' + partChips(q.id, 'bHo', OPT.branchHo, q.bHo) + '<p class="sub">가지줄 길이</p>' + partChips(q.id, 'bLen', OPT.branchLen, q.bLen) : '');
+        } else if (q.kind === 'sinker') {
+          body = '<p class="sub">호수</p>' + chips('self.sinker.ho', OPT.sinkerHo, sf.sinker.ho) + '<p class="sub">모양</p>' + chips('self.sinker.shape', OPT.shape, sf.sinker.shape);
+        } else {
+          body = '<p class="tiny" style="margin:0">아래 "바늘 설정"을 따라가요</p>';
+        }
         if (i > 0) html += '<div class="snap">스냅도래</div>';
-        html += '<div class="part' + (on ? '' : ' off') + '"><div class="part-head"><span class="idx">' + (i + 1) + '</span><strong>' + PART_NAME[k] + '</strong>' +
-          '<button type="button" class="btn" data-move="' + k + '" data-dir="-1" aria-label="' + PART_NAME[k] + ' 위로"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
-          '<button type="button" class="btn" data-move="' + k + '" data-dir="1" aria-label="' + PART_NAME[k] + ' 아래로"' + (i === sf.order.length - 1 ? ' disabled' : '') + '>↓</button>' +
-          (fixed ? '' : '<button type="button" class="btn" data-toggle="' + k + '">' + (on ? '빼기' : '넣기') + '</button>') +
+        html += '<div class="part"><div class="part-head"><span class="idx">' + (i + 1) + '</span><strong>' + PART_NAME[q.kind] + '</strong>' +
+          '<button type="button" class="btn" data-move="' + q.id + '" data-dir="-1" aria-label="' + (i + 1) + '번 ' + PART_NAME[q.kind] + ' 위로"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button type="button" class="btn" data-move="' + q.id + '" data-dir="1" aria-label="' + (i + 1) + '번 ' + PART_NAME[q.kind] + ' 아래로"' + (i === sf.parts.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          (q.kind === 'sinker' ? '' : '<button type="button" class="btn" data-del="' + q.id + '" aria-label="' + (i + 1) + '번 ' + PART_NAME[q.kind] + ' 삭제">삭제</button>') +
           '</div><div class="part-body">' + body + '</div></div>';
       });
-      html += '<button type="button" class="btn" data-rigreset="1" style="align-self:flex-start">내 자작 1단으로 되돌리기</button>';
+      html += '<div class="row2"><button type="button" class="btn" data-add="leader">+ 목줄 추가</button><button type="button" class="btn" data-add="hook">+ 끝바늘 추가</button></div>' +
+        '<fieldset><legend>바늘 설정 (가지바늘·끝바늘 공통)</legend><p class="sub">종류</p>' + chips('self.hook.type', Object.keys(OPT.hookType), sf.hook.type) +
+        '<p class="sub">호수</p>' + chips('self.hook.ho', OPT.hookType[sf.hook.type], sf.hook.ho) + '</fieldset>' +
+        '<button type="button" class="btn" data-rigreset="1" style="align-self:flex-start">내 자작 1단으로 되돌리기</button>';
     }
     html += '<fieldset><legend>미끼</legend>' + chips('bait', OPT.bait, r.bait) + '</fieldset>';
     $('rig-groups').innerHTML = html;
@@ -914,7 +951,7 @@
     var sway = Math.min(14, 2 + aAbs * 0.5);            // 흔들림 각도(°)
     var dur = Math.max(1.1, 3.2 - aAbs * 0.06).toFixed(2);
     var si = -1; parts.forEach(function (p, i) { if (p.kind === 'sinker') si = i; });
-    var postLen = parts.slice(si + 1).reduce(function (a, p) { return a + (p.kind === 'leader' || p.kind === 'trunk' ? p.len * PX : 14); }, 0);
+    var postLen = parts.slice(si + 1).reduce(function (a, p) { return a + (p.kind === 'trunk' ? p.len * PX : p.kind === 'hook' ? 14 : 0); }, 0);
     var sinkX = si >= 0 && postLen > 0 ? (dirX > 0 ? Math.max(120, 300 - postLen) : Math.min(260, 60 + postLen + 40)) : 220, sinkY = bed - 10;
     // 봉돌에서 원줄 쪽으로 올라가는 방향 (육지·위쪽), 조류가 육지쪽이면 더 눕는다
     var upAng = (20 + (along < 0 ? Math.min(14, aAbs) : -Math.min(8, aAbs * 0.4))) * Math.PI / 180;
@@ -942,16 +979,24 @@
     }
     // 봉돌 앞 부품: 봉돌에서 원줄 방향으로 거꾸로 쌓기
     var px = sinkX, py = sinkY, pre = parts.slice(0, si < 0 ? parts.length : si).reverse(), seg = '';
+    // 거꾸로 쌓으므로 부품의 "시작"(원줄 쪽 끝)은 각 구간을 다 그린 뒤 위치. 목줄 표시는 그 목줄의 첫 구간에서 전체 길이만큼 뒤로 계산
+    var labels = [];
     pre.forEach(function (p) {
-      var L = p.kind === 'leader' || p.kind === 'trunk' ? p.len * PX : p.kind === 'branch' ? 10 : 8;
-      var nx = px + ux * L, ny = py + uy * L;
-      seg += '<line x1="' + px + '" y1="' + py + '" x2="' + nx + '" y2="' + ny + '" stroke="#0F2533" stroke-width="1.3"/>';
-      if (p.kind === 'leader') seg += '<text x="' + ((px + nx) / 2 - 6) + '" y="' + ((py + ny) / 2 - 8) + '" font-size="9" fill="#4A6170" text-anchor="middle">목줄 ' + p.len + 'cm</text>';
-      if (p.kind === 'branch') seg += dangler((px + nx) / 2, (py + ny) / 2, p.len, false, S.rig.type === 'self' ? '가지 ' + p.len + 'cm' : '');
-      if (p.kind === 'hook') seg += dangler(nx, ny, 3, true, '');
-      seg += snapAt(nx, ny, 1);
-      px = nx; py = ny;
+      if (p.kind === 'trunk') {
+        var L = p.len * PX, nx = px + ux * L, ny = py + uy * L;
+        seg += '<line x1="' + px + '" y1="' + py + '" x2="' + nx + '" y2="' + ny + '" stroke="#0F2533" stroke-width="1.3"/>';
+        if (p.label) labels.push('<text x="' + (nx - ux * p.total * PX / 2 - 4) + '" y="' + (ny - uy * p.total * PX / 2 - 10) + '" font-size="9" fill="#4A6170" text-anchor="middle">' + p.label + '</text>');
+        if (p.joint) seg += snapAt(nx, ny, 1);
+        px = nx; py = ny;
+      } else if (p.kind === 'branch') {
+        seg += dangler(px, py, p.len, false, '');
+      } else if (p.kind === 'hook') {
+        var hx = px + ux * 8, hy = py + uy * 8;
+        seg += '<line x1="' + px + '" y1="' + py + '" x2="' + hx + '" y2="' + hy + '" stroke="#0F2533" stroke-width="1.3"/>' + dangler(px, py, 3, true, '') + snapAt(hx, hy, 1);
+        px = hx; py = hy;
+      }
     });
+    seg += labels.join('');
     // 원줄: 마지막 지점에서 화면 왼쪽 위로
     out += '<path d="M' + px + ' ' + py + 'L' + (px + ux * 400) + ' ' + (py + uy * 400) + '" stroke="#0F2533" stroke-width="1" stroke-dasharray="4 3"/><text x="' + Math.max(8, px + ux * 120) + '" y="' + Math.max(28, py + uy * 120 - 6) + '" font-size="9" fill="#4A6170">원줄</text>';
     out += seg;
@@ -960,16 +1005,16 @@
       var sp = parts[si], move = cr.grade === '밀림' ? 30 : cr.grade === '주의' ? 12 : 0, dx = dirX * move;
       var post = '', qx = sinkX + 10, qy = sinkY + 6;
       parts.slice(si + 1).forEach(function (p) {
-        qx += dirX < 0 ? 0 : 0;
-        if (p.kind === 'leader' || p.kind === 'trunk') {
-          var L = p.len * PX, ex = qx + dirX * L * 0.95, ey = bed - 3;
-          post += snapAt(qx, qy, 1) + '<path d="M' + qx + ' ' + qy + 'Q' + ((qx + ex) / 2) + ' ' + (bed - 1) + ' ' + ex + ' ' + ey + '" fill="none" stroke="#0F2533" stroke-width="1.2"/>';
-          post += '<text x="' + ((qx + ex) / 2) + '" y="' + (bed + 14) + '" font-size="9" fill="#4A6170" text-anchor="middle">목줄 ' + p.len + 'cm</text>';
+        if (p.kind === 'trunk') {
+          var L = p.len * PX, ex = qx + dirX * L * 0.97, ey = bed - 3;
+          if (p.joint) post += snapAt(qx, qy, 1);
+          post += '<path d="M' + qx + ' ' + qy + 'Q' + ((qx + ex) / 2) + ' ' + (bed - 1) + ' ' + ex + ' ' + ey + '" fill="none" stroke="#0F2533" stroke-width="1.2"/>';
+          if (p.label) post += '<text x="' + (qx + dirX * p.total * PX / 2) + '" y="' + (bed + 14) + '" font-size="9" fill="#4A6170" text-anchor="middle">' + p.label + '</text>';
           qx = ex; qy = ey;
         } else if (p.kind === 'branch') {
-          post += snapAt(qx, qy, 1) + dangler(qx, qy, p.len, false, '가지 ' + p.len + 'cm'); qx += dirX * 10;
+          post += dangler(qx, qy, p.len, false, '');
         } else if (p.kind === 'hook') {
-          post += snapAt(qx, qy, 1) + dangler(qx, qy, 3, true, '');
+          post += snapAt(qx, qy, 1) + dangler(qx, qy, 3, true, ''); qx += dirX * 10;
         }
       });
       out += '<g>' + snapAt(sinkX, sinkY - 2, 1) + sinkerShape(sinkX, sinkY, sp.ho, sp.shape, 1.3) + post +
