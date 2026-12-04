@@ -270,10 +270,18 @@
     var self = this;
     this.worlds.forEach(function (w, idx) {
       var dim = self.worlds.length > 1 && idx === 0;
-      ctx.save();
-      if (dim) { ctx.globalAlpha = 0.3; if ('filter' in ctx) ctx.filter = 'blur(1.2px)'; }
-      self.drawWorld(ctx, w, X, Y, scale, dim);
-      ctx.restore();
+      if (!dim) { ctx.save(); self.drawWorld(ctx, w, X, Y, scale, false); ctx.restore(); return; }
+      // 흐린 채비: 별도 층에 한 번 그리고 층 전체를 한 번만 흐리게 (선마다 필터를 걸면 느림)
+      var off = self.off || (self.off = global.document.createElement('canvas'));
+      // 흐린 층은 어차피 번지므로 낮은 해상도(1배)로 그려 비용을 줄인다
+      var ow = Math.round(W), oh = Math.round(H);
+      if (off.width !== ow || off.height !== oh) { off.width = ow; off.height = oh; }
+      var oc = off.getContext('2d');
+      oc.setTransform(1, 0, 0, 1, 0, 0); oc.clearRect(0, 0, ow, oh);
+      self.drawWorld(oc, w, X, Y, scale, true);
+      ctx.save(); ctx.globalAlpha = 0.32;
+      if ('filter' in ctx) ctx.filter = 'blur(1.3px)';
+      ctx.drawImage(off, 0, 0, W, H); ctx.restore();
     });
 
     // 눈금·안내
