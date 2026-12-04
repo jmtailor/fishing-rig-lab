@@ -184,6 +184,25 @@ async function getOpenMeteo(ctx, lat, lon) {
     data = await res.json();
     ctx.waitUntil(caches.default.put(cacheKey, new Response(JSON.stringify(data), { headers: { 'Cache-Control': 'public, max-age=3600' } })));
   }
+  // 같은 바다 격자점의 바람·돌풍·기온 (Open-Meteo 예보 API)
+  let wx = null;
+  try {
+    const qw = new URLSearchParams({
+      latitude: lat.toFixed(4), longitude: lon.toFixed(4), timezone: 'Asia/Seoul', forecast_days: '3',
+      hourly: 'temperature_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m', wind_speed_unit: 'ms',
+    }).toString();
+    const wKey = new Request(`https://cache.marine-gateway/openmeteo-wx?${qw}`);
+    wx = await (await caches.default.match(wKey))?.json();
+    if (!wx) {
+      const rw = await fetch(`https://api.open-meteo.com/v1/forecast?${qw}`, { signal: AbortSignal.timeout(7000) });
+      if (rw.ok) {
+        wx = await rw.json();
+        ctx.waitUntil(caches.default.put(wKey, new Response(JSON.stringify(wx), { headers: { 'Cache-Control': 'public, max-age=1800' } })));
+      }
+    }
+  } catch { wx = null; }
+  const wxIdx = new Map(((wx && wx.hourly && wx.hourly.time) || []).map((t, i) => [t.replace('T', ' '), i]));
+  const wh = (wx && wx.hourly) || {};
   const h = data.hourly || {};
   const nowKey = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 13).replace('T', ' ');
   const times = (h.time || []).map((t) => t.replace('T', ' '));
@@ -193,13 +212,19 @@ async function getOpenMeteo(ctx, lat, lon) {
   return {
     grid: { lat: data.latitude, lon: data.longitude },
     waveMean30d: meanOf(pastIdx.map((i) => h.wave_height?.[i])),
-    unit: { wave: 'm', period: 's', current: 'cm/s', currentDir: '흐르는 방향(°)' },
+    unit: { wave: 'm', period: 's', current: 'cm/s', currentDir: '흐르는 방향(°)', temp: '°C', wind: 'm/s', gust: 'm/s (순간)' },
     series: times.slice(keepFrom).map((t, j) => { const i = j + keepFrom; return {
       time: t,
       waveM: h.wave_height?.[i] ?? null,
       wavePeriodS: h.wave_period?.[i] ?? null,
       currentCms: h.ocean_current_velocity?.[i] == null ? null : Math.round(h.ocean_current_velocity[i] / 0.036 * 10) / 10,
       currentDeg: h.ocean_current_direction?.[i] ?? null,
+      ...(wxIdx.has(t) ? {
+        tempC: wh.temperature_2m?.[wxIdx.get(t)] ?? null,
+        windMs: wh.wind_speed_10m?.[wxIdx.get(t)] ?? null,
+        gustMs: wh.wind_gusts_10m?.[wxIdx.get(t)] ?? null,
+        windDeg: wh.wind_direction_10m?.[wxIdx.get(t)] ?? null,
+      } : {}),
     }; }),
     source: 'Open-Meteo Marine (모델 추정, 연안 정확도 제한)',
   };
