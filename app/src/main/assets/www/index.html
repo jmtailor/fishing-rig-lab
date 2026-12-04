@@ -946,7 +946,7 @@
       var L = p.kind === 'leader' || p.kind === 'trunk' ? p.len * PX : p.kind === 'branch' ? 10 : 8;
       var nx = px + ux * L, ny = py + uy * L;
       seg += '<line x1="' + px + '" y1="' + py + '" x2="' + nx + '" y2="' + ny + '" stroke="#0F2533" stroke-width="1.3"/>';
-      if (p.kind === 'leader') seg += '<text x="' + ((px + nx) / 2) + '" y="' + ((py + ny) / 2 + 12) + '" font-size="9" fill="#4A6170" text-anchor="middle">목줄 ' + p.len + 'cm</text>';
+      if (p.kind === 'leader') seg += '<text x="' + ((px + nx) / 2 - 6) + '" y="' + ((py + ny) / 2 - 8) + '" font-size="9" fill="#4A6170" text-anchor="middle">목줄 ' + p.len + 'cm</text>';
       if (p.kind === 'branch') seg += dangler((px + nx) / 2, (py + ny) / 2, p.len, false, S.rig.type === 'self' ? '가지 ' + p.len + 'cm' : '');
       if (p.kind === 'hook') seg += dangler(nx, ny, 3, true, '');
       seg += snapAt(nx, ny, 1);
