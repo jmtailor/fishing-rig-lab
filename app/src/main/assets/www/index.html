@@ -14,6 +14,7 @@
     --head-ink: #9FC3D3;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; background: var(--bg); color: var(--ink);
     font-family: "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", system-ui, sans-serif;
     -webkit-tap-highlight-color: transparent; }
@@ -95,6 +96,11 @@
   .castrow { display: flex; align-items: center; gap: 8px; }
   .castrow .btn { min-width: 44px; padding: 0; font-size: 16px; }
   .castrow span { flex: 1; font-size: 12px; color: var(--muted); }
+  .wx { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); }
+  .wavelv { font-size: 11px; font-weight: 700; }
+  .wavelv.hi { color: var(--bad); } .wavelv.lo { color: #1F5F86; } .wavelv.mid { color: var(--muted); }
+  .note { font-size: 12px; color: var(--muted); margin: 0; }
+  .compass-live { font-size: 22px; font-weight: 700; color: var(--ink); }
   @keyframes flowR { to { stroke-dashoffset: -40; } }
   @keyframes flowL { to { stroke-dashoffset: 40; } }
   @media (prefers-reduced-motion: reduce) { #sim-stage * { animation: none !important; } }
@@ -114,7 +120,9 @@
     <div class="chips" role="group" aria-label="지역">
       <button type="button" class="btn" data-region="south">남해안</button>
       <button type="button" class="btn" data-region="east">동해안</button>
+      <button type="button" class="btn" data-gps="1" style="margin-left:auto">현재 위치</button>
     </div>
+    <p class="note" id="gps-note" hidden></p>
     <div id="map" role="application" aria-label="포인트 선택 지도"></div>
 
     <section style="display:flex;flex-direction:column;gap:6px">
@@ -167,6 +175,15 @@
       <button type="button" class="btn" data-cast="-22.5" aria-label="바다 방향 왼쪽으로 조정">↺</button>
       <span id="cast-label">바다 방향</span>
       <button type="button" class="btn" data-cast="22.5" aria-label="바다 방향 오른쪽으로 조정">↻</button>
+    </div>
+    <div class="card" id="compass-box" style="display:flex;flex-direction:column;gap:8px">
+      <button type="button" class="btn" data-compass="start">폰으로 바다 방향 잡기</button>
+      <div id="compass-live" hidden style="display:flex;flex-direction:column;gap:8px">
+        <p class="note">폰 윗부분을 바다 쪽(던질 방향)으로 향하게 들고 저장을 누르세요. 값이 튀면 폰을 8자로 몇 번 돌려 주세요. 철 구조물·차량 근처에서는 틀어질 수 있어요.</p>
+        <div style="display:flex;align-items:center;gap:10px"><span class="compass-live" id="compass-deg">—</span><span class="note" id="compass-name"></span></div>
+        <div class="row2"><button type="button" class="btn" data-compass="cancel">취소</button><button type="button" class="btn sel" data-compass="save">이 방향으로 저장</button></div>
+      </div>
+      <p class="note" id="compass-msg" hidden></p>
     </div>
     <section style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>시간대별 채비 안정도</h2><span class="tiny">탭하면 그 시간으로 표시</span></div>
@@ -298,6 +315,41 @@
     if (ex) return '정조 무렵';
     return end - a >= 0 ? '들물' : '날물';
   }
+  // 날씨: 단기예보 SKY(1 맑음 3 구름많음 4 흐림), PTY(1 비 2 비/눈 3 눈 4 소나기), 초단기 LGT(낙뢰)
+  function wxKind(sky, pty, lgt) {
+    if (lgt != null && lgt > 0) return 'thunder';
+    if (pty === 1 || pty === 4) return 'rain';
+    if (pty === 2) return 'sleet';
+    if (pty === 3) return 'snow';
+    if (sky === 1) return 'sun';
+    if (sky === 3) return 'partly';
+    if (sky === 4) return 'cloud';
+    return '';
+  }
+  var WX_NAME = { sun: '맑음', partly: '구름많음', cloud: '흐림', rain: '비', sleet: '비/눈', snow: '눈', thunder: '천둥번개' };
+  function wxIcon(kind, size) {
+    if (!kind) return '';
+    var z = size || 18, cl = '<path d="M7 17h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 17z" fill="#E8EEF1" stroke="#6B7F8A" stroke-width="1.5"/>';
+    var body = {
+      sun: '<circle cx="12" cy="12" r="4.2" fill="#F2B33D"/><g stroke="#E09A1A" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6"/></g>',
+      partly: '<circle cx="9" cy="8" r="3.4" fill="#F2B33D"/>' + cl,
+      cloud: cl,
+      rain: cl.replace('17h10', '15h10').replace('0 0 0 7 17z', '0 0 0 7 15z') + '<g stroke="#2F7FB5" stroke-width="1.6" stroke-linecap="round"><path d="M9 18l-1 3M13 18l-1 3M17 18l-1 3"/></g>',
+      sleet: cl.replace('17h10', '15h10').replace('0 0 0 7 17z', '0 0 0 7 15z') + '<path d="M9 18l-1 3" stroke="#2F7FB5" stroke-width="1.6" stroke-linecap="round"/><circle cx="14" cy="19.5" r="1.3" fill="#7FA9BB"/>',
+      snow: cl.replace('17h10', '15h10').replace('0 0 0 7 17z', '0 0 0 7 15z') + '<g fill="#7FA9BB"><circle cx="9" cy="19.5" r="1.3"/><circle cx="13" cy="20.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></g>',
+      thunder: cl.replace('17h10', '15h10').replace('0 0 0 7 17z', '0 0 0 7 15z') + '<path d="M12.5 15l-2.5 4h3l-1.5 4 4-5.5h-3l1.5-2.5z" fill="#F2B33D" stroke="#C98A12" stroke-width=".8"/>'
+    }[kind];
+    return '<svg width="' + z + '" height="' + z + '" viewBox="0 0 24 24" role="img" aria-label="' + WX_NAME[kind] + '">' + body + '</svg>';
+  }
+  // 파고: 같은 바다 모델의 최근 30일 평균과 비교
+  function waveLevel(modelWave) {
+    var mean = S.data && S.data.model && S.data.model.waveMean30d;
+    if (modelWave == null || mean == null || mean < 0.05) return null;
+    var r = modelWave / mean;
+    var lv = r >= 1.3 ? { cls: 'hi', text: '평소보다 높음' } : r <= 0.7 ? { cls: 'lo', text: '평소보다 낮음' } : { cls: 'mid', text: '평소 수준' };
+    lv.detail = lv.text + '(모델 ' + modelWave + 'm / 평균 ' + mean + 'm)';
+    return lv;
+  }
   function dirName(deg) { if (deg == null) return ''; return ['북', '북북동', '북동', '동북동', '동', '동남동', '남동', '남남동', '남', '남남서', '남서', '서남서', '서', '서북서', '북서', '북북서'][Math.round(((deg % 360) + 360) % 360 / 22.5) % 16]; }
 
   // ---------- 지도 ----------
@@ -338,8 +390,8 @@
 
   // ---------- 데이터 ----------
   var reqSeq = 0;
-  function pick(lat, lon, name) {
-    S.spot = { lat: +lat.toFixed(5), lon: +lon.toFixed(5), name: name };
+  function pick(lat, lon, name, castDeg) {
+    S.spot = { lat: +lat.toFixed(5), lon: +lon.toFixed(5), name: name, castDeg: castDeg == null ? null : castDeg };
     placePin(S.spot.lat, S.spot.lon);
     load();
   }
@@ -352,7 +404,7 @@
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
     fetch(url, { headers: { 'X-App-Id': APP_ID }, cache: 'no-cache', signal: ctl ? ctl.signal : undefined })
       .then(function (r) { clearTimeout(timer); return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
-      .then(function (j) { if (seq !== reqSeq) return; S.data = j; S.loading = false; S.slot = 0; S.castDeg = null; render(); })
+      .then(function (j) { if (seq !== reqSeq) return; S.data = j; S.loading = false; S.slot = 0; S.castDeg = S.spot.castDeg != null ? S.spot.castDeg : null; render(); })
       .catch(function (e) { clearTimeout(timer); if (seq !== reqSeq) return; S.loading = false; S.error = e.name === 'AbortError' ? '응답이 너무 늦어요. 잠시 후 다시 시도해 주세요.' : '데이터를 불러오지 못했어요: ' + e.message; render(); });
   }
 
@@ -375,16 +427,24 @@
         var m = d.model.series.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
         if (m && m.currentCms != null) { v = m.currentCms; deg = m.currentDeg; from = 'model'; }
       }
-      var wave = null, wind = null, windDeg = null, waveFrom = '';
+      var wave = null, wind = null, windDeg = null, waveFrom = '', sky = null, pty = null, lgt = null, modelWave = null;
       if (d.weather && d.weather.series) {
         var w = d.weather.series.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
-        if (w) { wave = w.waveM == null ? null : w.waveM; wind = w.windMs; windDeg = w.windDeg; if (wave != null) waveFrom = 'kma'; }
+        if (w) { wave = w.waveM == null ? null : w.waveM; wind = w.windMs; windDeg = w.windDeg; sky = w.sky; pty = w.pty; if (wave != null) waveFrom = 'kma'; }
+      }
+      if (d.weather && d.weather.nowcast) {
+        var nc = d.weather.nowcast.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
+        if (nc) { lgt = nc.lightning; if (nc.pty != null) pty = nc.pty; if (nc.sky != null) sky = nc.sky; }
+      }
+      if (d.model && d.model.series) {
+        var mw = d.model.series.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
+        if (mw) modelWave = mw.waveM;
       }
       if ((wave == null || d.currentSource === 'model') && d.model && d.model.series) {
         var mm = d.model.series.filter(function (s) { return s.time.indexOf(pre) === 0; })[0];
         if (mm && mm.waveM != null) { wave = mm.waveM; waveFrom = 'model'; }
       }
-      out.push({ hour: h, label: hh + '–' + String(h + 1).padStart(2, '0') + '시', v: v, deg: deg, from: from, wave: wave, waveFrom: waveFrom, wind: wind, windDeg: windDeg, phase: tidePhase(iso, h) });
+      out.push({ hour: h, label: hh + '–' + String(h + 1).padStart(2, '0') + '시', v: v, deg: deg, from: from, wave: wave, waveFrom: waveFrom, wind: wind, windDeg: windDeg, phase: tidePhase(iso, h), wx: wxKind(sky, pty, lgt), lgtKnown: lgt != null, waveLv: waveLevel(modelWave) });
     }
     return out;
   }
@@ -414,11 +474,81 @@
   }
   function rigName(r) { return r.weight + (r.shape === '납작형' ? ' 납작' : ''); }
 
+  // ---------- 바다 방향 저장 (즐겨찾기에도 반영) ----------
+  function currentFav() {
+    if (!S.spot) return null;
+    return S.favs.filter(function (f) { return Math.abs(S.spot.lat - f.lat) < 1e-4 && Math.abs(S.spot.lon - f.lon) < 1e-4; })[0] || null;
+  }
+  function setCast(deg) {
+    S.castDeg = Math.round(deg) % 360; S.castSet = true; S.spot.castDeg = S.castDeg;
+    var f = currentFav(); if (f) { f.castDeg = S.castDeg; saveFavs(); }
+    render();
+  }
+
+  // ---------- GPS: 현재 위치로 핀 ----------
+  function gpsNote(t) { var n = $('gps-note'); n.hidden = !t; n.textContent = t || ''; }
+  function locateMe() {
+    if (!navigator.geolocation) { gpsNote('이 기기에서는 위치를 쓸 수 없어요.'); return; }
+    gpsNote('현재 위치를 찾는 중…');
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      var c = pos.coords;
+      gpsNote('현재 위치 (오차 약 ' + Math.round(c.accuracy) + 'm)' + (c.accuracy > 100 ? ' · 오차가 커요. 하늘이 트인 곳에서 다시 눌러 주세요.' : ''));
+      if (map) map.setView([c.latitude, c.longitude], 15);
+      pick(c.latitude, c.longitude, null);
+    }, function (err) {
+      gpsNote(err.code === 1 ? '위치 권한이 꺼져 있어요. 브라우저나 앱 설정에서 위치를 허용해 주세요.' : '위치를 찾지 못했어요. 잠시 후 다시 눌러 주세요.');
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  }
+
+  // ---------- 나침반: 폰이 향한 방위 ----------
+  var compass = { on: false, heading: null, handler: null, evt: '', timer: null };
+  function compassMsg(t) { var m = $('compass-msg'); m.hidden = !t; m.textContent = t || ''; }
+  function compassStop() {
+    if (compass.handler) window.removeEventListener(compass.evt, compass.handler, true);
+    clearTimeout(compass.timer); compass.on = false; compass.handler = null; $('compass-live').hidden = true;
+  }
+  function compassStart() {
+    compassMsg('');
+    var begin = function () {
+      compass.on = true; compass.heading = null; $('compass-live').hidden = false; $('compass-deg').textContent = '—'; $('compass-name').textContent = '방향을 읽는 중…';
+      compass.evt = ('ondeviceorientationabsolute' in window) ? 'deviceorientationabsolute' : 'deviceorientation';
+      compass.handler = function (e) {
+        var h = null;
+        if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;              // iOS
+        else if ((e.absolute || compass.evt === 'deviceorientationabsolute') && e.alpha != null) h = (360 - e.alpha) % 360;
+        if (h == null) return;
+        var ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+        h = (h + ang + 360) % 360;
+        compass.heading = h;
+        $('compass-deg').textContent = Math.round(h) + '°';
+        $('compass-name').textContent = dirName(h) + ' 쪽';
+      };
+      window.addEventListener(compass.evt, compass.handler, true);
+      compass.timer = setTimeout(function () {
+        if (compass.heading == null) { compassStop(); compassMsg('이 기기(또는 브라우저)에서는 나침반 값을 읽을 수 없어요. ↺ ↻ 버튼으로 맞춰 주세요.'); }
+      }, 4000);
+    };
+    if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then(function (st) { if (st === 'granted') begin(); else compassMsg('방향 센서 권한이 필요해요.'); }).catch(function () { compassMsg('방향 센서 권한을 받지 못했어요.'); });
+    } else if (window.DeviceOrientationEvent) begin();
+    else compassMsg('이 기기에서는 나침반을 쓸 수 없어요. ↺ ↻ 버튼으로 맞춰 주세요.');
+  }
+  function compassAction(a) {
+    if (a === 'start') compassStart();
+    else if (a === 'cancel') compassStop();
+    else if (a === 'save') {
+      if (compass.heading == null) { compassMsg('아직 방향을 읽지 못했어요.'); return; }
+      var h = compass.heading; compassStop(); setCast(h);
+      compassMsg('바다 방향을 ' + Math.round(h) + '°(' + dirName(h) + ')로 저장했어요.' + (currentFav() ? ' 즐겨찾기에도 저장됐어요.' : ''));
+    }
+  }
+
   // ---------- 화면 이동 ----------
   function show() {
     var r = (location.hash || '#main').slice(1);
     if (!ROUTES[r]) r = 'main';
     if (r !== 'main' && !S.data) { r = 'main'; history.replaceState(null, '', '#main'); }
+    if (r !== 'sim' && compass.on) compassStop();
     Object.keys(ROUTES).forEach(function (k) { $(ROUTES[k]).classList.toggle('on', k === r); });
     window.scrollTo(0, 0);
     if (r === 'main' && map) setTimeout(function () { map.invalidateSize(); }, 50);
@@ -433,18 +563,21 @@
     else if (t.hasAttribute('data-back')) history.back();
     else if (t.hasAttribute('data-home')) location.hash = 'main';
     else if (ds.region) { S.region = ds.region; if (map) map.fitBounds(REGIONS[ds.region].bounds); render(); }
-    else if (ds.fav != null) { var f = S.favs[+ds.fav]; if (map) map.setView([f.lat, f.lon], 13); pick(f.lat, f.lon, f.name); }
+    else if (ds.fav != null) { var f = S.favs[+ds.fav]; if (map) map.setView([f.lat, f.lon], 13); pick(f.lat, f.lon, f.name, f.castDeg); }
     else if (ds.delfav != null) { S.favs.splice(+ds.delfav, 1); saveFavs(); render(); }
     else if (ds.date) { S.date = ds.date; load(); render(); }
     else if (ds.hour) { S.hour = +ds.hour; S.slot = 0; render(); }
     else if (ds.savefav != null) {
       var nm = ($('fav-name').value || '').trim().slice(0, 20);
       if (!nm) { $('fav-name').focus(); return; }
-      S.favs.push({ name: nm, lat: S.spot.lat, lon: S.spot.lon }); S.spot.name = nm; saveFavs(); render();
+      var fv = { name: nm, lat: S.spot.lat, lon: S.spot.lon }; if (S.castSet && S.castDeg != null) fv.castDeg = S.castDeg;
+      S.favs.push(fv); S.spot.name = nm; saveFavs(); render();
     }
     else if (ds.key) { S[ds.key] = ds.val; render(); }
     else if (ds.slot != null) { S.slot = +ds.slot; render(); }
-    else if (ds.cast) { S.castDeg = ((S.castDeg == null ? castDefault() : S.castDeg) + Number(ds.cast) + 360) % 360; render(); }
+    else if (ds.cast) { setCast(((S.castDeg == null ? castDefault() : S.castDeg) + Number(ds.cast) + 360) % 360); }
+    else if (ds.compass) { compassAction(ds.compass); }
+    else if (ds.gps) { locateMe(); }
     else if (ds.mark) { S.mark = ds.mark; render(); }
   });
 
@@ -501,15 +634,17 @@
         '<div class="grid3">' +
         '<div class="stat"><span>최대 유속</span><strong>' + (vmax >= 0 ? r1(vmax) + ' cm/s' : '—') + '</strong><em>' + esc(curSub) + '</em></div>' +
         '<div class="stat"><span>물때</span><strong style="font-size:13px">' + esc(tideTxt) + '</strong><em>' + esc(tideSub) + '</em></div>' +
-        '<div class="stat"><span>바람·파고</span><strong>' + (first.wind != null ? first.wind + 'm/s ' + dirName(first.windDeg) + '풍' : '—') + '</strong><em>파고 ' + (first.wave != null ? first.wave + 'm' + (first.waveFrom === 'model' ? ' (모델)' : '') : '—') + '</em></div>' +
+        '<div class="stat"><span>바람·파고</span><strong>' + (first.wind != null ? first.wind + 'm/s ' + dirName(first.windDeg) + '풍' : '—') + '</strong><em>파고 ' + (first.wave != null ? first.wave + 'm' + (first.waveFrom === 'model' ? ' (모델)' : '') : '—') + '</em>' +
+        (first.waveLv ? '<em class="wavelv ' + first.waveLv.cls + '">' + first.waveLv.text + '</em>' : '') + '</div>' +
         '</div>' +
         '<div class="hourflow" role="group" aria-label="시간별 조류">' + sl.map(function (x, i) {
-          return '<button type="button" class="btn' + (i === S.slot ? ' sel' : '') + '" data-slot="' + i + '"><b>' + String(x.hour).padStart(2, '0') + '시</b>' +
+          return '<button type="button" class="btn' + (i === S.slot ? ' sel' : '') + '" data-slot="' + i + '"><b>' + String(x.hour).padStart(2, '0') + '시 ' + wxIcon(x.wx, 16) + '</b>' +
             (x.v != null ? arrowSvg(x.deg, 18, '#1F5F86') + '<span>' + r1(x.v) + 'cm/s</span>' : '<span>—</span>') +
             (x.phase ? '<span class="phase ' + (x.phase === '들물' ? 'in' : x.phase === '날물' ? 'out' : '') + '">' + x.phase + '</span>' : '') + '</button>';
         }).join('') + '</div>' +
         ((curLate || curMissing) ? '<button type="button" class="btn" data-date="' + S.date + '">조류 데이터 다시 불러오기</button>' : '') +
         (saved ? '' : '<div style="display:flex;gap:8px"><input type="text" id="fav-name" placeholder="포인트 이름 (예: 수치항 방파제)" aria-label="즐겨찾기 이름" style="flex:1"><button type="button" class="btn" data-savefav="1">저장</button></div>') +
+        '<p class="tiny" style="margin:0">' + (d.model && d.model.waveMean30d != null ? '파고 "평소"는 이 지점 바다 모델의 최근 30일 평균(' + d.model.waveMean30d + 'm) 기준이에요. ' : '') + (sl.some(function (x) { return x.lgtKnown; }) ? '' : '천둥번개는 6시간 이내 시간대만 예보돼요. ') + '</p>' +
         '<p class="tiny" style="margin:0">출처: 국립해양조사원·기상청(공공데이터포털)' + (d.currentSource === 'model' ? ', Open-Meteo 모델' : '') + '. 시뮬레이션은 추정이에요.</p>';
     }
     c.innerHTML = html;
@@ -596,6 +731,7 @@
         '<text x="' + cx + '" y="' + (cy + r + 12) + '" font-size="10.5" font-weight="700" fill="#1F5F86" text-anchor="middle">' + (sAbs >= 0.5 ? (side >= 0 ? '오른쪽 ' : '왼쪽 ') + r1(sAbs) + 'cm/s' : '옆흐름 없음') + '</text></g>';
     }
     if (cur.phase) out += '<text x="58" y="' + (seaY + 16) + '" font-size="11" font-weight="700" fill="#1F5F86">' + cur.phase + '</text>';
+    if (cur.wx) out += '<g transform="translate(96 6)">' + wxIcon(cur.wx, 26).replace('<svg ', '<svg x="0" y="0" ') + '</g><text x="126" y="24" font-size="11" font-weight="700" fill="#4A6170">' + WX_NAME[cur.wx] + (cur.wind != null ? ' · 바람 ' + cur.wind + 'm/s' : '') + '</text>';
     return out + '</svg>';
   }
 
@@ -606,15 +742,16 @@
     var res = sl.map(function (s) { return judge(S, s.v, s.wave); });
     $('sim-slots').innerHTML = sl.map(function (s, i) {
       var why = s.v == null ? '조류 정보 없음' : (r1(s.v) + 'cm/s ' + dirName(s.deg) + (s.from === 'model' ? ' (모델)' : '') + (s.wave != null ? ' · 파고 ' + s.wave + 'm' : ''));
-      return '<button type="button" class="btn slot' + (i === S.slot ? ' sel' : '') + '" data-slot="' + i + '"><strong>' + s.label + '</strong><span class="why">' + esc(why) + '</span>' +
+      var extra = (s.waveLv ? ' <span class="wavelv ' + s.waveLv.cls + '">' + s.waveLv.detail + '</span>' : '') + (s.wx ? ' <span class="wx">' + wxIcon(s.wx, 16) + WX_NAME[s.wx] + '</span>' : '');
+      return '<button type="button" class="btn slot' + (i === S.slot ? ' sel' : '') + '" data-slot="' + i + '"><strong>' + s.label + '</strong><span class="why">' + esc(why) + extra + '</span>' +
         (res[i].ratio == null ? '<span class="chip">—</span>' : '<span class="chip g-' + res[i].grade + '">' + res[i].grade + '</span>') + '</button>';
     }).join('');
     var cur = sl[S.slot] || {}, cr = res[S.slot] || {};
     $('sim-v').textContent = '유속 ' + (cur.v != null ? r1(cur.v) + 'cm/s' : '—');
-    $('sim-w').textContent = '파고 ' + (cur.wave != null ? cur.wave + 'm' : '—');
+    $('sim-w').textContent = '파고 ' + (cur.wave != null ? cur.wave + 'm' : '—') + (cur.waveLv ? ' · ' + cur.waveLv.text.replace('평소보다 ', '평소↑').replace('평소↑낮음', '평소↓').replace('평소↑높음', '평소↑') : '');
     $('sim-r').textContent = '밀림 비율 ' + (cr.ratio != null ? r1(cr.ratio) : '—');
     if (S.castDeg == null) S.castDeg = castDefault();
-    $('cast-label').textContent = '바다 방향 ' + dirName(S.castDeg) + '(' + Math.round(S.castDeg) + '°) · 실제와 다르면 돌려서 맞춰 주세요';
+    $('cast-label').textContent = '바다 방향 ' + dirName(S.castDeg) + '(' + Math.round(S.castDeg) + '°) · ' + (S.castSet || (S.spot && S.spot.castDeg != null) ? '저장된 방향' : '자동 추정 · 아래 버튼이나 ↺ ↻로 맞춰 주세요');
     $('sim-stage').innerHTML = stageSvg(cur, cr);
     var nr = nextRig(), better = sl.map(function (s) { return judge(nr, s.v, s.wave); });
     var worst = res.some(function (r) { return r.grade === '밀림'; }) ? '밀림' : res.some(function (r) { return r.grade === '주의'; }) ? '주의' : '안정';
