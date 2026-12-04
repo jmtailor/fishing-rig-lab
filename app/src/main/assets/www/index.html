@@ -92,10 +92,11 @@
   .hourflow .btn b { font-size: 13px; }
   .phase { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--soft); color: var(--muted); }
   .phase.in { background: #E2EEF6; color: #1F5F86; } .phase.out { background: #F3EBDF; color: #7A5200; }
-  #sim-stage svg { width: 100%; height: auto; display: block; }
-  .castrow { display: flex; align-items: center; gap: 8px; }
-  .castrow .btn { min-width: 44px; padding: 0; font-size: 16px; }
-  .castrow span { flex: 1; font-size: 12px; color: var(--muted); }
+  .castbar { display: flex; align-items: stretch; gap: 8px; padding: 10px 12px; }
+  .castbar > .btn { min-width: 52px; padding: 0; font-size: 20px; }
+  .castbar .castmain { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 14px; min-height: 56px; }
+  .castbar .castmain span { font-size: 11px; font-weight: 400; color: var(--muted); }
+  #compass-live:not([hidden]) { display: flex; }
   .wx { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); }
   .wavelv { font-size: 11px; font-weight: 700; }
   .wavelv.hi { color: var(--bad); } .wavelv.lo { color: #1F5F86; } .wavelv.mid { color: var(--muted); }
@@ -116,7 +117,6 @@
   .opts.wrap .btn { flex: 0 0 auto; min-width: 56px; }
   @keyframes flowR { to { stroke-dashoffset: -40; } }
   @keyframes flowL { to { stroke-dashoffset: 40; } }
-  @media (prefers-reduced-motion: reduce) { #sim-stage * { animation: none !important; } }
 
 </style>
 </head>
@@ -182,7 +182,18 @@
   </header>
   <main>
     <section class="card sim" style="padding:0;overflow:hidden">
-      <div id="sim-stage"></div>
+      <canvas id="top-canvas" style="width:100%;height:300px;display:block" role="img" aria-label="위에서 본 채비와 물살"></canvas>
+      <div class="castbar" id="castbar">
+        <button type="button" class="btn" data-cast="-22.5" aria-label="바다 방향 왼쪽으로 돌리기">↺</button>
+        <button type="button" class="btn castmain" data-compass="start" id="cast-main"><b>폰으로 바다 방향 잡기</b><span id="cast-label">바다 방향</span></button>
+        <button type="button" class="btn" data-cast="22.5" aria-label="바다 방향 오른쪽으로 돌리기">↻</button>
+      </div>
+      <div id="compass-live" hidden style="flex-direction:column;gap:8px;padding:10px 12px">
+        <p class="note">폰 윗부분을 바다 쪽(던질 방향)으로 향하게 들면 위 그림이 따라 돌아요. 맞으면 저장을 누르세요. 값이 튀면 폰을 8자로 몇 번 돌려 주세요.</p>
+        <div style="display:flex;align-items:center;gap:10px"><span class="compass-live" id="compass-deg">—</span><span class="note" id="compass-name"></span></div>
+        <div class="row2"><button type="button" class="btn" data-compass="cancel">취소</button><button type="button" class="btn sel" data-compass="save">이 방향으로 저장</button></div>
+      </div>
+      <p class="note" id="compass-msg" hidden style="padding:0 12px 10px"></p>
       <div class="simfoot"><span id="sim-v">유속 —</span><span id="sim-w">파고 —</span><span id="sim-r">밀림 비율 —</span></div>
     </section>
     <section class="card" style="padding:0;overflow:hidden">
@@ -193,20 +204,6 @@
         <div class="opts wrap" id="cmp-chips"></div>
       </div>
     </section>
-    <div class="castrow">
-      <button type="button" class="btn" data-cast="-22.5" aria-label="바다 방향 왼쪽으로 조정">↺</button>
-      <span id="cast-label">바다 방향</span>
-      <button type="button" class="btn" data-cast="22.5" aria-label="바다 방향 오른쪽으로 조정">↻</button>
-    </div>
-    <div class="card" id="compass-box" style="display:flex;flex-direction:column;gap:8px">
-      <button type="button" class="btn" data-compass="start">폰으로 바다 방향 잡기</button>
-      <div id="compass-live" hidden style="display:flex;flex-direction:column;gap:8px">
-        <p class="note">폰 윗부분을 바다 쪽(던질 방향)으로 향하게 들고 저장을 누르세요. 값이 튀면 폰을 8자로 몇 번 돌려 주세요. 철 구조물·차량 근처에서는 틀어질 수 있어요.</p>
-        <div style="display:flex;align-items:center;gap:10px"><span class="compass-live" id="compass-deg">—</span><span class="note" id="compass-name"></span></div>
-        <div class="row2"><button type="button" class="btn" data-compass="cancel">취소</button><button type="button" class="btn sel" data-compass="save">이 방향으로 저장</button></div>
-      </div>
-      <p class="note" id="compass-msg" hidden></p>
-    </div>
     <section style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>시간대별 채비 안정도</h2><span class="tiny">탭하면 그 시간으로 표시</span></div>
       <div id="sim-slots" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -228,6 +225,7 @@
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="sim.js"></script>
+<script src="top.js"></script>
 <script>
 (function () {
   'use strict';
@@ -591,12 +589,13 @@
   function compassMsg(t) { var m = $('compass-msg'); m.hidden = !t; m.textContent = t || ''; }
   function compassStop() {
     if (compass.handler) window.removeEventListener(compass.evt, compass.handler, true);
-    clearTimeout(compass.timer); compass.on = false; compass.handler = null; $('compass-live').hidden = true;
+    clearTimeout(compass.timer); compass.on = false; compass.handler = null; $('compass-live').hidden = true; $('castbar').hidden = false;
+    if (top && topOpts) { topOpts.cast = S.castDeg; topOpts.live = false; top.o = topOpts; if (!top.running) top.draw(); }
   }
   function compassStart() {
     compassMsg('');
     var begin = function () {
-      compass.on = true; compass.heading = null; $('compass-live').hidden = false; $('compass-deg').textContent = '—'; $('compass-name').textContent = '방향을 읽는 중…';
+      compass.on = true; compass.heading = null; $('compass-live').hidden = false; $('castbar').hidden = true; $('compass-deg').textContent = '—'; $('compass-name').textContent = '방향을 읽는 중…';
       compass.evt = ('ondeviceorientationabsolute' in window) ? 'deviceorientationabsolute' : 'deviceorientation';
       compass.handler = function (e) {
         var h = null;
@@ -608,6 +607,7 @@
         compass.heading = h;
         $('compass-deg').textContent = Math.round(h) + '°';
         $('compass-name').textContent = dirName(h) + ' 쪽';
+        if (top && topOpts) { topOpts.cast = h; topOpts.live = true; top.o = topOpts; if (!top.running) top.draw(); }
       };
       window.addEventListener(compass.evt, compass.handler, true);
       compass.timer = setTimeout(function () {
@@ -636,6 +636,7 @@
     if (r !== 'main' && !S.data) { r = 'main'; history.replaceState(null, '', '#main'); }
     if (r !== 'sim' && compass.on) compassStop();
     if (sim) { if (r === 'sim') { setTimeout(function () { simKey = ''; renderSim(); }, 30); } else sim.stop(); }
+    if (top && r !== 'sim') top.stop();
     Object.keys(ROUTES).forEach(function (k) { $(ROUTES[k]).classList.toggle('on', k === r); });
     window.scrollTo(0, 0);
     if (r === 'main' && map) setTimeout(function () { map.invalidateSize(); }, 50);
@@ -904,68 +905,35 @@
     $('rig-groups').innerHTML = html;
   }
 
-  // 바다를 보고 섰을 때 기준 측면도: 왼쪽 육지(내 위치), 오른쪽 바다
-  function stageSvg(cur, cr) {
-    var W = 350, H = 230, seaY = 74, bedL = 196, bedR = 168;
-    var v = cur.v, has = v != null && cur.deg != null;
-    var delta = has ? ((cur.deg - S.castDeg) * Math.PI / 180) : 0;
-    var along = has ? v * Math.cos(delta) : 0;     // + 바다쪽(밀려나감), − 육지쪽(들어옴)
-    var side = has ? v * Math.sin(delta) : 0;      // + 오른쪽, − 왼쪽
-    var toSea = along >= 0, aAbs = Math.abs(along), sAbs = Math.abs(side);
-    var dur = Math.max(0.8, 7 - aAbs * 0.25).toFixed(2);
-    var anim = aAbs >= 1 ? 'animation:' + (toSea ? 'flowR' : 'flowL') + ' ' + dur + 's linear infinite' : '';
-    var sideways = sAbs > aAbs;
-    var move = cr.grade === '밀림' ? 46 : cr.grade === '주의' ? 20 : 4;
-    if (sideways) move = Math.round(move * aAbs / Math.max(sAbs, 0.1));
-    var dx = (toSea ? 1 : -1) * move;
-    var sx = 228, sy = bedR + (bedL - bedR) * (1 - (sx - 46) / (W - 46)) - 6;
-    var out = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="바다를 보고 섰을 때 조류가 ' + (toSea ? '바다쪽' : '육지쪽') + '으로 ' + r1(aAbs) + 'cm/s, ' + (side >= 0 ? '오른쪽' : '왼쪽') + '으로 ' + r1(sAbs) + 'cm/s 흐름">';
-    out += '<rect width="' + W + '" height="' + seaY + '" fill="#EEF4F6"/><rect y="' + seaY + '" width="' + W + '" height="' + (H - seaY) + '" fill="#D6E8EF"/>';
-    out += '<path d="M46 ' + seaY + 'Q100 ' + (seaY - 4) + ' 160 ' + seaY + 'T' + W + ' ' + seaY + '" fill="none" stroke="#7FA9BB" stroke-width="1.5"/>';
-    out += '<path d="M0 44H46V' + H + 'H0Z" fill="#8C9BA3"/>';
-    out += '<path d="M46 ' + bedL + 'C130 ' + (bedL - 6) + ' 220 ' + (bedR + 4) + ' ' + W + ' ' + bedR + 'V' + H + 'H46Z" fill="#CDBF9F"/>';
-    out += '<text x="6" y="36" font-size="11" font-weight="700" fill="#4A6170">육지(나)</text><text x="' + (W - 8) + '" y="' + (bedR - 8) + '" font-size="11" font-weight="700" fill="#4A6170" text-anchor="end">바다 →</text>';
-    // 낚싯대와 원줄
-    out += '<path d="M30 44L58 14" stroke="#0F2533" stroke-width="2.5" stroke-linecap="round"/>';
-    out += '<g><path d="M58 14Q150 ' + (seaY + 10) + ' ' + sx + ' ' + sy + '" fill="none" stroke="#0F2533" stroke-width="1" stroke-dasharray="3 3">' +
-      (move > 4 ? '<animate attributeName="d" dur="4s" repeatCount="indefinite" values="M58 14Q150 ' + (seaY + 10) + ' ' + sx + ' ' + sy + ';M58 14Q150 ' + (seaY + 10) + ' ' + (sx + dx) + ' ' + sy + ';M58 14Q150 ' + (seaY + 10) + ' ' + (sx + dx) + ' ' + sy + ';M58 14Q150 ' + (seaY + 10) + ' ' + sx + ' ' + sy + '"/>' : '') + '</path></g>';
-    // 물 흐름선
-    if (has) {
-      [96, 120, 144].forEach(function (y, i) {
-        out += '<line x1="' + (60 + i * 10) + '" y1="' + y + '" x2="' + (W - 10) + '" y2="' + y + '" stroke="#3C7D99" stroke-opacity="' + (aAbs >= 1 ? 0.55 : 0.2) + '" stroke-width="2" stroke-dasharray="14 26" style="' + anim + '"/>';
-      });
-      // 큰 화살표 + 유속
-      var ax = toSea ? 150 : 250, ex = toSea ? 250 : 150, ay = 108;
-      if (aAbs >= 0.5) {
-        out += '<path d="M' + ax + ' ' + ay + 'H' + ex + 'M' + (ex + (toSea ? -10 : 10)) + ' ' + (ay - 7) + 'L' + ex + ' ' + ay + 'L' + (ex + (toSea ? -10 : 10)) + ' ' + (ay + 7) + '" fill="none" stroke="#1F5F86" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
-        out += '<rect x="148" y="' + (ay - 34) + '" width="104" height="22" rx="6" fill="#FFFFFF" fill-opacity=".9"/><text x="200" y="' + (ay - 19) + '" font-size="12" font-weight="700" fill="#1F5F86" text-anchor="middle">' + (toSea ? '바다쪽 ' : '육지쪽 ') + r1(aAbs) + 'cm/s</text>';
-      } else {
-        out += '<text x="200" y="' + (ay - 18) + '" font-size="12" font-weight="700" fill="#1F5F86" text-anchor="middle">앞뒤 흐름 거의 없음</text>';
-      }
-    } else {
-      out += '<text x="200" y="110" font-size="12" fill="#4A6170" text-anchor="middle">조류 정보 없음</text>';
-    }
-    // 봉돌 (밀림 정도만큼 왕복 이동)
-    var col = cr.grade === '밀림' ? '#B4561C' : cr.grade === '주의' ? '#A26B00' : '#1F6B4A';
-    out += '<rect x="' + (sx - 3) + '" y="' + (sy - 1) + '" width="12" height="8" rx="3" fill="#0F2533" fill-opacity=".25"/>';
-    out += '<g><rect x="' + (sx - 3) + '" y="' + (sy - 1) + '" width="12" height="8" rx="3" fill="' + col + '"/>' +
-      (move > 4 ? '<animateTransform attributeName="transform" type="translate" dur="4s" repeatCount="indefinite" values="0 0;' + dx + ' 0;' + dx + ' 0;0 0" keyTimes="0;0.45;0.8;1"/>' : '') + '</g>';
-    var sideTxt = side >= 0 ? '오른쪽' : '왼쪽';
-    var verdict = !has ? '' : (sideways && cr.grade !== '안정') ? (cr.grade === '밀림' ? '봉돌이 ' + sideTxt + '으로 흘러가요' : '조금씩 ' + sideTxt + '으로 흘러요') : cr.grade === '밀림' ? (toSea ? '봉돌이 바다쪽으로 밀려나가요' : '봉돌이 발 앞으로 끌려 들어와요') : cr.grade === '주의' ? (toSea ? '조금씩 바다쪽으로 밀려요' : '조금씩 발 앞으로 들어와요') : '봉돌이 제자리에 머물러요';
-    out += '<text x="' + sx + '" y="' + (H - 10) + '" font-size="12" font-weight="700" fill="' + col + '" text-anchor="middle">' + verdict + '</text>';
-    // 위에서 본 나침반 (바다를 보고 섰을 때)
-    if (has) {
-      var cx = W - 44, cy = 52, r = 26, rot = (cur.deg - S.castDeg);
-      out += '<g><circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="#FFFFFF" stroke="#C8D5DB"/>' +
-        '<path d="M' + cx + ' ' + (cy + 8) + 'V' + (cy - r + 6) + '" stroke="#B4561C" stroke-width="1.5" stroke-dasharray="3 3"/>' +
-        '<g transform="rotate(' + rot + ' ' + cx + ' ' + cy + ')"><path d="M' + cx + ' ' + (cy + 14) + 'V' + (cy - 14) + 'M' + (cx - 5) + ' ' + (cy - 8) + 'L' + cx + ' ' + (cy - 15) + 'L' + (cx + 5) + ' ' + (cy - 8) + '" fill="none" stroke="#1F5F86" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>' +
-        (cr.grade !== '안정' ? '<circle r="3" fill="' + col + '"><animateMotion dur="2.4s" repeatCount="indefinite" path="M' + cx + ' ' + cy + 'L' + (cx + Math.sin(rot * Math.PI / 180) * (r - 6)) + ' ' + (cy - Math.cos(rot * Math.PI / 180) * (r - 6)) + '"/></circle>' : '') +
-        '<text x="' + cx + '" y="' + (cy - r - 4) + '" font-size="10" fill="#4A6170" text-anchor="middle">바다</text>' +
-        '<text x="' + cx + '" y="' + (cy + r + 12) + '" font-size="10.5" font-weight="700" fill="#1F5F86" text-anchor="middle">' + (sAbs >= 0.5 ? (side >= 0 ? '오른쪽 ' : '왼쪽 ') + r1(sAbs) + 'cm/s' : '옆흐름 없음') + '</text></g>';
-    }
-    if (cur.phase) out += '<text x="58" y="' + (seaY + 16) + '" font-size="11" font-weight="700" fill="#1F5F86">' + cur.phase + '</text>';
-    if (cur.wx) out += '<g transform="translate(96 6)">' + wxIcon(cur.wx, 26).replace('<svg ', '<svg x="0" y="0" ') + '</g><text x="126" y="24" font-size="11" font-weight="700" fill="#4A6170">' + WX_NAME[cur.wx] + (cur.temp != null ? ' ' + Math.round(cur.temp) + '°(체감 ' + cur.feels + '°)' : '') + (cur.wind != null ? ' · 바람 ' + cur.wind + (cur.gust != null ? '~' + Math.round(cur.gust) : '') + 'm/s' : '') + '</text>';
-    return out + '</svg>';
+  // ---------- 위에서 본 화면 ----------
+  var top = null, topOpts = null;
+  function topRig(r) {
+    if (r.type === 'card') return { pre: [{ len: 75, n: 3, bLen: 6 }], post: [], ho: parseInt(r.card.sinkerHo, 10) };
+    var ps = r.self.parts, si = ps.map(function (q) { return q.kind; }).indexOf('sinker'), pre = [], post = [];
+    ps.forEach(function (q, i) {
+      var below = si >= 0 && i > si;
+      if (q.kind === 'leader' && !below) pre.unshift({ len: parseInt(q.len, 10), n: Number(q.n) || 0, bLen: parseInt(q.bLen, 10) || 5 });
+      else if (q.kind === 'tail' || (q.kind === 'leader' && below)) post.push(parseInt(q.len, 10) || 20);
+      else if (q.kind === 'hook') { if (below) post.push(4); else pre.unshift({ len: 4, n: 1, bLen: 2 }); }
+    });
+    return { pre: pre, post: post, ho: parseInt(r.self.sinker.ho, 10) };
+  }
+  function updateTop(cur, cr) {
+    if (!window.TopView) return;
+    var cv = $('top-canvas'); if (!cv) return;
+    if (!top) top = TopView.create(cv);
+    var has = cur.v != null && cur.deg != null, cast = S.castDeg;
+    var rel = has ? (cur.deg - cast) * Math.PI / 180 : 0, along = has ? cur.v * Math.cos(rel) : 0, side = has ? cur.v * Math.sin(rel) : 0;
+    var sideways = Math.abs(side) > Math.abs(along), st = side >= 0 ? '오른쪽' : '왼쪽';
+    var verdict = !has ? '' : cr.grade === '안정' ? '봉돌이 제자리에 머물러요'
+      : sideways ? (cr.grade === '밀림' ? '봉돌이 ' + st + '으로 흘러가요' : '조금씩 ' + st + '으로 흘러요')
+      : cr.grade === '밀림' ? (along >= 0 ? '봉돌이 바다쪽으로 밀려나가요' : '봉돌이 발 앞으로 끌려 들어와요') : (along >= 0 ? '조금씩 바다쪽으로 밀려요' : '조금씩 발 앞으로 들어와요');
+    var wxt = cur.wx ? WX_NAME[cur.wx] + (cur.temp != null ? ' ' + Math.round(cur.temp) + '°' : '') : '';
+    topOpts = { v: cur.v, deg: cur.deg, cast: compass.on && compass.heading != null ? compass.heading : cast, live: compass.on && compass.heading != null,
+      grade: cr.grade || '안정', rig: topRig(S.rig), phase: [cur.phase, wxt].filter(Boolean).join(' · '), verdict: verdict };
+    cv.setAttribute('aria-label', '위에서 본 그림: 바다 방향 ' + dirName(cast) + ', 물살 ' + (has ? r1(cur.v) + 'cm/s, 바다쪽 성분 ' + r1(along) + ', 오른쪽 성분 ' + r1(side) : '정보 없음') + '. ' + verdict);
+    if (!$('s-sim').classList.contains('on')) { top.o = topOpts; return; }
+    top.set(topOpts);
   }
 
   // ---------- 물리 시뮬레이터 연결 ----------
@@ -1008,8 +976,8 @@
     $('sim-w').textContent = '파고 ' + (cur.wave != null ? cur.wave + 'm' : '—') + (cur.waveLv ? ' · ' + cur.waveLv.text.replace('평소보다 ', '평소↑').replace('평소↑낮음', '평소↓').replace('평소↑높음', '평소↑') : '');
     $('sim-r').textContent = '밀림 비율 ' + (cr.ratio != null ? r1(cr.ratio) : '—');
     if (S.castDeg == null) S.castDeg = castDefault();
-    $('cast-label').textContent = '바다 방향 ' + dirName(S.castDeg) + '(' + Math.round(S.castDeg) + '°) · ' + (S.castSet || (S.spot && S.spot.castDeg != null) ? '저장된 방향' : '자동 추정 · 아래 버튼이나 ↺ ↻로 맞춰 주세요');
-    $('sim-stage').innerHTML = stageSvg(cur, cr);
+    $('cast-label').textContent = '지금 ' + dirName(S.castDeg) + ' ' + Math.round(S.castDeg) + '° · ' + (S.castSet || (S.spot && S.spot.castDeg != null) ? '저장된 방향' : '자동 추정 · 맞춰 주세요');
+    updateTop(cur, cr);
     updateSimCanvas(cur, cr, cmpRig, resC ? resC[S.slot] : null);
     var curName = rigName(S.rig);
     $('cmp-chips').innerHTML = [{ label: '끄기', v: '' }].concat(OPT.sinkerHo.map(function (h) { return { label: h, v: JSON.stringify({ ho: h }) }; })).concat([{ label: '납작형', v: JSON.stringify({ shape: '납작형' }) }, { label: '둥근형', v: JSON.stringify({ shape: '둥근형' }) }])
